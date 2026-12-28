@@ -40,7 +40,6 @@ declare
   local_time time;
   local_day integer;
 begin
-  if public.sh_admin_is_super() then return true; end if;
   select * into s from public.staff_work_schedule where id=1;
   if not found or not s.enabled then return true; end if;
   if s.start_time is null or s.end_time is null or cardinality(s.weekdays)=0 then
@@ -132,6 +131,12 @@ begin
     where lower(a.email)=em and a.active and a.is_super
   ) then
     raise exception 'The super admin account cannot be assigned a staff role';
+  end if;
+  if exists(
+    select 1 from auth.users u join public.staff_assignments s on s.user_id=u.id and s.active
+    where lower(u.email)=em
+  ) then
+    raise exception 'This email already has staff access. Change the role in Staff with access instead.';
   end if;
 
   delete from public.staff_invites where lower(email)=em and not accepted;
