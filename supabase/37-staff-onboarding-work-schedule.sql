@@ -210,6 +210,7 @@ declare
   em text := public.sh_admin_email();
   invite public.staff_invites%rowtype;
   nm text;
+  new_account boolean := false;
 begin
   if auth.uid() is null or em is null then raise exception 'Sign in with the invited email first'; end if;
   select * into invite
@@ -236,6 +237,7 @@ begin
   end if;
 
   select full_name into nm from public.profiles where id=auth.uid();
+  select (u.created_at >= invite.created_at) into new_account from auth.users u where u.id=auth.uid();
   insert into public.profiles(id,full_name,phone,referral_code,role)
   values(auth.uid(),coalesce(nm,split_part(em,'@',1)),'',public.sh_referral_code(),'staff')
   on conflict(id) do nothing;
@@ -254,13 +256,13 @@ begin
   set accepted=true,access_code_hash=null,access_code_attempts=0,access_code_locked_until=null
   where id=invite.id;
 
-  insert into public.staff_security(user_id,must_change_password)
-  values(auth.uid(),true)
+  insert into public.staff_security(user_id,must_change_password,verified_until,verified_shift_day)
+  values(auth.uid(),coalesce(new_account,false),null,null)
   on conflict(user_id) do update
-    set must_change_password=true,verified_until=null,verified_shift_day=null,failed_count=0,locked_until=null;
+    set must_change_password=excluded.must_change_password,verified_until=null,verified_shift_day=null,failed_count=0,locked_until=null;
 
   perform public.sh_admin_audit('staff_invite_accepted',em || ' · role ' || invite.role_id);
-  return json_build_object('accepted',true,'must_change_password',true);
+  return json_build_object('accepted',true,'must_change_password',coalesce(new_account,false));
 end;
 $function$;
 
