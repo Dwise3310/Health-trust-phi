@@ -53,7 +53,7 @@ export default function SettingsPage() {
     }
     const { error } = await supabase
       .from("profiles")
-      .update({ username: value, username_locked: true })
+      .update({ username: value })
       .eq("id", uid);
     if (error) {
       toast(error.message.includes("duplicate") ? "That username is taken." : error.message);
