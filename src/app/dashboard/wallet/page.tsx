@@ -33,6 +33,7 @@ type Sub = {
   expires_at: string;
   quota_percent: number;
   quota_remaining: number;
+  next_refresh_at: string | null;
 };
 type Currency = "health" | "ngn" | "usd" | "eur";
 type Tab = "overview" | "codes" | "activity";
@@ -90,7 +91,7 @@ export default function WalletPage() {
       }
       const { data: row } = await supabase
         .from("subscriptions")
-        .select("tier, started_at, expires_at, quota_percent, quota_remaining")
+        .select("tier, started_at, expires_at, quota_percent, quota_remaining, next_refresh_at")
         .eq("user_id", userId)
         .eq("active", true)
         .maybeSingle();
@@ -197,7 +198,6 @@ export default function WalletPage() {
   }
 
   const plan = sub ? TIERS[sub.tier] : null;
-  const used = sub ? Number(sub.quota_percent) - Number(sub.quota_remaining) : 0;
   const remaining = sub ? Math.max(0, Math.min(100, Number(sub.quota_remaining))) : 0;
   const visibleTx = tx.filter((row) => TEST_FAUCET || row.kind !== "test_credit");
 
@@ -237,12 +237,9 @@ export default function WalletPage() {
             {plan && sub ? (
               <>
                 <p className="text-xl font-semibold">{plan.name}</p>
-                <p className="text-sm text-muted">
-                  Active until {new Date(sub.expires_at).toLocaleDateString("en-NG")}. Every purchase or upgrade starts the plan at 100%.
-                </p>
-                <p className="text-xs text-muted">
-                  Care Quota resets to 100% when you purchase or upgrade. Previously issued family codes keep their own remaining balances.
-                </p>
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xl font-semibold">{plan.name}</p>
+                </div>
                 <div>
                   <div className="flex items-baseline justify-between text-sm">
                     <span>Care Quota left</span>
@@ -251,7 +248,10 @@ export default function WalletPage() {
                   <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-border" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining} aria-label="Care Quota remaining">
                     <div className="h-full rounded-full bg-primary" style={{ width: `${remaining}%` }} />
                   </div>
-                  <p className="mt-2 text-xs text-muted">{used}% of your current Care Quota has been allocated. Existing family codes keep their own remaining balances when you purchase or upgrade.</p>
+                  <div className="mt-2 flex items-start justify-between gap-4 text-xs text-muted">
+                    <p className="min-w-0">Care Quota refreshes on: {new Date(sub.next_refresh_at || sub.expires_at).toLocaleDateString("en-NG")}</p>
+                    <p className="min-w-0 text-right">{plan.short} expires on: {new Date(sub.expires_at).toLocaleDateString("en-NG")}</p>
+                  </div>
                 </div>
                 {sub.tier !== "prime" ? (
                   <NavLink href="/dashboard/membership" className="text-sm font-semibold text-primary">
@@ -270,12 +270,15 @@ export default function WalletPage() {
           </section>
 
           <section className="grid content-start gap-3">
-            <h2 className="text-lg">Funding account</h2>
+            <div className="grid gap-1">
+              <h2 className="text-lg">Funding account</h2>
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">Your personal Sure Health account</p>
+            </div>
             <p className="font-mono text-lg tracking-wide break-all">
               {account || "Preparing your account number"}
             </p>
             <p className="text-sm text-muted">
-              Pay into this number from any Nigerian bank. It stays yours. 1 Health is ₦{HEALTH_TO_NAIRA}.
+              This account is assigned to you. Use the number above when making a transfer from your Nigerian bank.
             </p>
             {TEST_FAUCET ? (
               <div className="mt-2 grid gap-2">

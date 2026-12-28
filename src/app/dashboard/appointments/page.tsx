@@ -3,6 +3,7 @@
 import { Phone, Stethoscope } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { ActionButton } from "@/components/action-button";
+import { ScannableRecordId } from "@/components/scannable-record-id";
 import { useLoading } from "@/components/loading-provider";
 import { PageHeader, StatusChip, statusTone } from "@/components/ui";
 import { useToast } from "@/components/toast";
@@ -17,6 +18,7 @@ import { createClient } from "@/lib/supabase/client";
 
 type Booking = {
   id: number;
+  public_reference: string;
   kind: string;
   duration_min: number;
   scheduled_at: string;
@@ -62,7 +64,7 @@ export default function AppointmentsPage() {
     if (!supabase) return;
     const { data: a } = await supabase
       .from("appointments")
-      .select("id, kind, duration_min, scheduled_at, health_cost, status")
+      .select("id, public_reference, kind, duration_min, scheduled_at, health_cost, status")
       .eq("user_id", userId)
       .order("scheduled_at", { ascending: false });
     setBookings((a as Booking[]) || []);
@@ -279,6 +281,11 @@ export default function AppointmentsPage() {
                   <p className="font-semibold">
                     {b.kind === "audio" ? "Audio call" : "Physical visit"} · {b.duration_min} min
                   </p>
+                  {b.public_reference ? (
+                    <div className="mt-2">
+                      <ScannableRecordId value={b.public_reference} label="Visit ID" />
+                    </div>
+                  ) : null}
                   <p className="mt-1 text-sm text-muted">{formatWhen(b.scheduled_at)}</p>
                   <p className="mt-1 text-sm tabular-nums">{formatHealth(Number(b.health_cost))}</p>
                 </div>

@@ -6,6 +6,7 @@ import { NavLink } from "@/components/nav-link";
 import { PageHeader, StatusChip } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { HEALTH_TO_NAIRA } from "@/lib/constants";
+import { ScannableRecordId } from "@/components/scannable-record-id";
 import { formatHealth, formatNaira, nairaFromHealth } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 
@@ -23,7 +24,16 @@ function mask(account: string) {
   return digits.length > 4 ? `•••• ${digits.slice(-4)}` : digits;
 }
 
-type Withdrawal = { id: number; amount: number; status: string; detail: string | null; at: string };
+type Withdrawal = {
+  id: number;
+  public_reference: string | null;
+  amount: number;
+  status: string;
+  detail: string | null;
+  at: string;
+  handled_at?: string | null;
+  account_number?: string | null;
+};
 
 const WITHDRAW_LABEL: Record<string, string> = {
   open: "Processing",
@@ -375,7 +385,12 @@ export default function WithdrawPage() {
               <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-3 text-sm">
                 <div>
                   <p className="font-semibold tabular-nums">{formatHealth(Number(item.amount))}</p>
-                  <p className="text-muted">{new Date(item.at).toLocaleString("en-NG")}</p>
+                  {item.public_reference ? (
+                    <div className="mt-2">
+                      <ScannableRecordId value={item.public_reference} label="Withdrawal ID" />
+                    </div>
+                  ) : null}
+                  <p className="mt-1 text-xs text-muted">{new Date(item.at).toLocaleString("en-NG")}</p>
                 </div>
                 <StatusChip label={WITHDRAW_LABEL[item.status] || item.status} tone={item.status === "done" ? "ok" : item.status === "rejected" ? "danger" : "warn"} />
               </li>

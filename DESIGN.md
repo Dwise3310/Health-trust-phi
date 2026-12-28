@@ -67,3 +67,24 @@ Before shipping a visual change:
 - Public `/contact` is a contact directory only. It lists confirmed hospital/platform email channels, the sponsor name and location information only to the level verified by the hospital. It is not a public chat or reply-history page.
 - Signed-in members send account-specific enquiries from `/dashboard/support`. Admin replies are delivered through the member Notifications centre; do not display a public enquiry inbox or reply thread.
 - Keep the member's contact form, contact channels and notification preferences distinct: messages are private account requests, contact emails are public channels, and replies are notifications.
+
+
+## Financial, visit and reception records
+
+- Withdrawals use unique `SHW-YYMMDD-XXXXXXXXXX` references. Deposits and test wallet credits use `SHD-...`; visits use `SHV-...`; pharmacy orders retain their existing `SHO-...` reference.
+- Keep the numeric database primary key and existing wallet ledger references. Public references are additional, human-readable lookup IDs, not replacements.
+- The member can reveal a QR for a withdrawal or visit ID. The admin Reception scanner routes scanned IDs by prefix and returns the matching full record.
+- Admin Withdrawals / Deposits is a read-only history for deposits and test credits. Withdrawal processing remains actionable only for an open withdrawal; rejected withdrawals refund the original debit and retain the same public withdrawal reference.
+- Search history by public reference, funding account, bank account, member identity or date. Keep the collapsed list brief, with full financial/bank details in an explicit detail modal.
+- A financial detail modal uses a strong dimmed, blurred backdrop, closes on Escape or an outside click, and supports print/PDF export.
+- Status language is deterministic: active Care Quota codes and successful transactions use bold green text; used, expired, cancelled, rejected or failed states use bold red text. Processing states remain neutral.
+- Deposit history only includes real deposit transaction kinds and explicitly marked test credits. Rewards, referrals and refunded withdrawals are not deposit records.
+
+## Branding uploads and staff administration
+
+- The branding bucket permits JPEG, PNG, WebP, SVG and AVIF within a 5 MB limit. Keep public reads and staff/permission-gated writes; do not make the bucket writable by anonymous users.
+- Staff accounts are provisioned by an authorised super admin. The staff member signs in at `/admin` and completes authenticator enrolment before entering the desk. The application does not send login passwords by email.
+- Never store or reveal an existing login password. Password hashes are one-way; a super admin with a verified 2FA session can reissue a temporary password and share it through an approved private channel.
+- Revoking staff access deactivates admin privileges and removes the invite while retaining the account's clinical and financial history for auditability.
+- Built-in roles cannot be deleted. A custom role can only be deleted once all staff assignments and pending invites have been moved or removed.
+- Admin navigation badges count outstanding actionable work, are permission-aware, and refresh periodically. Avoid counts on read-only or informational tabs.
