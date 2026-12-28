@@ -12,7 +12,7 @@ import type { AdminStatus } from "@/lib/admin";
 import { HOSPITAL } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/client";
 
-type Phase = "boot" | "login" | "check_email" | "password" | "enroll" | "code" | "desk" | "blocked" | "closed";
+type Phase = "boot" | "login" | "check_email" | "accept_invite" | "password" | "enroll" | "code" | "desk" | "blocked" | "closed";
 
 async function rpc<T>(name: string, args?: Record<string, unknown>) {
   const supabase = createClient();
@@ -80,8 +80,9 @@ export function AdminApp() {
         return;
       }
       try {
+        setEmail(data.session.user.email || "");
         const next = await rpc<AdminStatus>("sh_admin_status");
-        if (!next.allowed) { await supabase.auth.signOut(); setPhase("login"); return; }
+        if (!next.allowed) { setPhase("accept_invite"); return; }
         await applyStatus(next);
       } catch (err) {
         toast(err instanceof Error ? err.message : "Could not open the desk");
@@ -91,6 +92,20 @@ export function AdminApp() {
     // applyStatus closes over toast only
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function acceptInvitation(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await rpc("sh_admin_accept_invite", { p_access_code: accessCode });
+      const next = await rpc<AdminStatus>("sh_admin_status");
+      await applyStatus(next);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not accept this staff invitation");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function signIn(e: FormEvent) {
     e.preventDefault();
@@ -306,8 +321,19 @@ export function AdminApp() {
       {phase === "check_email" ? (
         <main className="mx-auto grid max-w-md gap-4 px-4 py-12">
           <h1 className="text-3xl">Verify your email</h1>
-          <p className="text-sm leading-relaxed text-muted">A confirmation message has been sent to {email}. Open it to verify the address. Then return to /admin, choose Existing account, and use the access code as the temporary password and invitation code.</p>
-          <button type="button" className="text-sm font-semibold text-primary" onClick={() => { setUseExistingAccount(true); setExistingPassword(accessCode); setPhase("login"); }}>Continue after email verification</button>
+          <p className="text-sm leading-relaxed text-muted">A confirmation message has been sent to {email}. Open it to verify the address. You will return to /admin to enter the one-time invitation code and finish activation.</p>
+          <button type="button" className="text-sm font-semibold text-primary" onClick={() => setPhase("login")}>Back to staff sign in</button>
+        </main>
+      ) : null}
+
+      {phase === "accept_invite" ? (
+        <main className="mx-auto grid max-w-md gap-5 px-4 py-12">
+          <div><h1 className="text-3xl">Finish staff invitation</h1><p className="mt-2 text-sm text-muted">Signed in as {email}. Enter the one-time code issued by the super admin to activate your assigned role.</p></div>
+          <form className="grid gap-3" onSubmit={acceptInvitation}>
+            <PasswordField id="admin-accept-invite-code" label="One-time invitation code" value={accessCode} onChange={setAccessCode} autoComplete="off" minLength={12} />
+            <button type="submit" disabled={busy || accessCode.length < 12} className="rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-fg disabled:opacity-50">{busy ? "Verifying invitation" : "Verify code and continue"}</button>
+          </form>
+          <button type="button" className="w-fit text-sm font-semibold text-muted" onClick={() => void createClient()?.auth.signOut().then(() => setPhase("login"))}>Not you? Sign out</button>
         </main>
       ) : null}
 
