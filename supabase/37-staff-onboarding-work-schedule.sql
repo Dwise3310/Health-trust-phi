@@ -504,7 +504,6 @@ begin
   where upper(c.public_code)=needle;
 
   if result is null then raise exception 'No appointment card matches that code'; end if;
-  perform public.sh_admin_audit('reception_lookup','appointment card ' || needle);
   return result;
 end;
 $function$;
@@ -540,7 +539,7 @@ begin
       select action,details,created_at
       from public.audit_log
       where actor_id=auth.uid()
-        and (action like 'reception_%' or action in ('code_lookup','code_use'))
+        and (action like 'reception_%' or action='code_use')
       order by created_at desc
       limit 100
     ) a
@@ -726,7 +725,6 @@ begin
   limit 1;
 
   if result is null then raise exception 'No visit matches that ID'; end if;
-  perform public.sh_admin_audit('reception_lookup','Visit ' || reference_value);
   return result;
 end;
 $function$;
