@@ -2164,7 +2164,7 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
           <ol className="grid list-decimal gap-1 pl-5 text-xs leading-relaxed text-muted">
             <li>Send the invited email and access code to the staff member privately.</li>
             <li>They open <a href="/admin" className="font-semibold text-primary underline">/admin</a> and choose first-time staff access.</li>
-            <li>They enter the same email and code. New accounts verify the email address before continuing.</li>
+            <li>New staff choose First-time staff and enter the email and code. Existing Sure Health members choose Existing account, sign in with their current password, then enter the invitation code.</li><li>New accounts verify the email address before continuing.</li>
             <li>They enrol and verify an authenticator once, replace the temporary code with a private password, then enter the desk.</li>
             <li>The assigned role controls which sections are unlocked. Other sections remain visible but locked.</li>
           </ol>
