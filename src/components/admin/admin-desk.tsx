@@ -1519,7 +1519,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
 
   const tabs:{id:ReceptionTab;label:string}[] = [
     {id:"overview",label:"Overview"},{id:"care",label:"Care codes"},{id:"activity",label:"Activity"},
-    ...(superAdmin ? [{id:"schedule" as const,label:"Work schedule"}] : []),
+    {id:"schedule",label:"Work schedule"},
   ];
 
   return (
@@ -1532,8 +1532,8 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
       </header>
 
       <nav className="flex flex-wrap gap-5 border-b border-border" aria-label="Reception sections">
-        {tabs.map((item) => <button key={item.id} type="button" onClick={() => setTab(item.id)} aria-current={tab===item.id?"page":undefined}
-          className={"border-b-2 px-1 pb-3 text-sm transition-colors " + (tab===item.id?"border-primary font-semibold text-fg":"border-transparent text-muted hover:text-fg")}>{item.label}</button>)}
+        {tabs.map((item) => <button key={item.id} type="button" disabled={item.id==="schedule" && !superAdmin} onClick={() => setTab(item.id)} aria-disabled={item.id==="schedule" && !superAdmin} aria-current={tab===item.id?"page":undefined}
+          className={"border-b-2 px-1 pb-3 text-sm transition-colors " + (tab===item.id?"border-primary font-semibold text-fg":"border-transparent text-muted hover:text-fg") + (item.id==="schedule" && !superAdmin?" cursor-not-allowed opacity-45":"")}>{item.label}{item.id==="schedule" && !superAdmin ? <LockKeyhole className="ml-1.5 inline-block size-3.5" aria-label="Super admin only"/> : null}</button>)}
       </nav>
 
       {tab==="overview" ? (
