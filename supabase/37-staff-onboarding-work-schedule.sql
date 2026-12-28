@@ -583,8 +583,8 @@ begin
   select u.id into target
   from auth.users u
   join public.staff_assignments s on s.user_id=u.id
-  where lower(u.email)=em and s.active;
-  if target is null then raise exception 'Active staff account not found'; end if;
+  where lower(u.email)=em;
+  if target is null then raise exception 'Staff account not found'; end if;
   if exists(select 1 from public.admin_allowlist a join auth.users u on lower(u.email)=lower(a.email) where u.id=target and a.is_super) then
     raise exception 'The super admin role cannot be changed here';
   end if;
