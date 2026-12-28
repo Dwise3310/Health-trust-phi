@@ -86,11 +86,12 @@ create temporary table _legacy_pharmacy_batches on commit drop as
 with source_rows as (
   select
     d.*,
-    lag(d.created_at) over (
-      partition by d.user_id,coalesce(d.fulfill,'pickup'),
-        d.ship_phone,d.ship_state,d.ship_address,d.ship_landmark
-      order by d.created_at,d.id
-    ) as previous_at
+    lag(d.created_at) over (partition by d.user_id order by d.created_at,d.id) as previous_at,
+    lag(coalesce(d.fulfill,'pickup')) over (partition by d.user_id order by d.created_at,d.id) as previous_fulfill,
+    lag(d.ship_phone) over (partition by d.user_id order by d.created_at,d.id) as previous_phone,
+    lag(d.ship_state) over (partition by d.user_id order by d.created_at,d.id) as previous_state,
+    lag(d.ship_address) over (partition by d.user_id order by d.created_at,d.id) as previous_address,
+    lag(d.ship_landmark) over (partition by d.user_id order by d.created_at,d.id) as previous_landmark
   from public.desk_requests d
   where d.kind='pharmacy'
     and d.user_id is not null
@@ -103,11 +104,15 @@ session_rows as (
       case
         when s.previous_at is null
           or s.created_at - s.previous_at > interval '3 seconds'
+          or coalesce(s.fulfill,'pickup') is distinct from s.previous_fulfill
+          or s.ship_phone is distinct from s.previous_phone
+          or s.ship_state is distinct from s.previous_state
+          or s.ship_address is distinct from s.previous_address
+          or s.ship_landmark is distinct from s.previous_landmark
         then 1 else 0
       end
     ) over (
-      partition by s.user_id,coalesce(s.fulfill,'pickup'),
-        s.ship_phone,s.ship_state,s.ship_address,s.ship_landmark
+      partition by s.user_id
       order by s.created_at,s.id
       rows unbounded preceding
     ) as batch_no
