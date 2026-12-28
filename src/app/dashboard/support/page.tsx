@@ -30,13 +30,14 @@ export default function SupportPage() {
   useEffect(() => {
     const supabase = createClient();
     if (!supabase) return;
+    const client = supabase;
     let alive = true;
 
     async function loadMember() {
-      const { data: auth } = await supabase.auth.getUser();
+      const { data: auth } = await client.auth.getUser();
       if (!auth.user || !alive) return;
       setEmail(auth.user.email || "");
-      const { data: profile } = await supabase
+      const { data: profile } = await client
         .from("profiles")
         .select("full_name")
         .eq("id", auth.user.id)
