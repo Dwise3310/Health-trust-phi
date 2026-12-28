@@ -2056,10 +2056,15 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
     setRotating(true);
     setRotatedCode("");
     try {
-      const result = await rpc<{ email: string; access_code: string }>("sh_admin_rotate_staff_code", {
+      const result = await rpc<{ ok: boolean; error?: string; email?: string; access_code?: string }>("sh_admin_rotate_staff_code", {
         p_email: picked,
         p_totp: totpCode,
       });
+      setTotpCode("");
+      if (!result.ok || !result.access_code) {
+        toast(result.error || "Authenticator verification failed. No access code was changed.");
+        return;
+      }
       setRotatedCode(result.access_code);
       setTotpCode("");
       toast("Temporary access code created. It is shown once; the staff member must replace it.");
