@@ -127,7 +127,7 @@ export default function SettingsPage() {
               checked={notifyEmail}
               onChange={(e) => setNotifyEmail(e.target.checked)}
             />
-            Email notices for bookings and wallet
+            Email updates for important account activity
           </label>
           <label className="flex items-center gap-2 text-sm">
             <input

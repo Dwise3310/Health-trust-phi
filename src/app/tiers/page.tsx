@@ -16,8 +16,7 @@ export default function TiersPage() {
           Sure Health Base, Plus, and Prime
         </h1>
         <p className="mt-4 max-w-2xl text-lg text-muted">
-          Pick the standing you want at Eastern Ryse. Higher tiers cost more
-          Health, last longer, refresh more times, and are seen first.
+          Choose the level of cover and reception priority that suits you. Higher tiers add benefits and last longer. Your Care Quota resets to 100% when you purchase or upgrade; it does not reset on a calendar schedule.
         </p>
 
         <div className="mt-10 grid gap-4 lg:grid-cols-3">
@@ -27,10 +26,9 @@ export default function TiersPage() {
               <h2 className="text-2xl">{t.name}</h2>
               <p className="text-xl tabular-nums">{formatPrice(t.priceHealth)}</p>
               <p className="text-sm text-muted">
-                {t.durationMonths} months · {t.quotaWindows} full quota windows ·
-                queue rank {t.queue}
+                {t.durationMonths} months · {t.queue === 1 ? "First" : t.queue === 2 ? "Second" : "Third"} queue priority
               </p>
-              <p className="text-sm text-muted">{t.quotaSchedule}</p>
+              {t.inherits ? <p className="pt-2 text-sm font-semibold">{t.inherits}</p> : null}
               <ul className="grid gap-2 text-sm text-muted">
                 {t.perks.map((p) => (
                   <li key={p}>{p}</li>

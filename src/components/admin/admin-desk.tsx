@@ -129,6 +129,15 @@ type CardHit = {
 type ChartNote = { id: number; kind: string; body: string; author: string | null; at: string };
 type StaffAction = { action: string; details: string; at: string };
 type AuditRow = { actor_username: string; action: string; details: string; created_at: string };
+type NotificationEventSetting = {
+  event_key: string;
+  category: string;
+  label: string;
+  description: string;
+  in_app_enabled: boolean;
+  email_enabled: boolean;
+  sort_order: number;
+};
 
 const QUEUE_COPY: Record<string, { title: string; lead: string; done: string; extra?: string }> = {
   withdraw: {
@@ -235,11 +244,115 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
           {section === "reception" ? <ReceptionPane /> : null}
           {section === "patients" ? <PatientsPane /> : null}
           {section === "roles" ? <RolesPane superAdmin={Boolean(status.super)} /> : null}
-          {section === "logo" ? <LogoPane /> : null}
+          {section === "notifications" ? <NotificationsPane /> : null}
+          {section === "logo" ? <LogoPane /> : null>
           {section === "audit" ? <AuditPane /> : null}
         </div>
       </div>
     </div>
+  );
+}
+
+function NotificationsPane() {
+  const { toast } = useToast();
+  const [events, setEvents] = useState<NotificationEventSetting[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const rows = await rpc<NotificationEventSetting[]>("sh_admin_notification_settings");
+      setEvents(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not load notification settings");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+    // Load once when the Notifications tab opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function save(
+    row: NotificationEventSetting,
+    patch: Partial<Pick<NotificationEventSetting, "in_app_enabled" | "email_enabled">>,
+  ) {
+    const next = { ...row, ...patch };
+    setSavingKey(row.event_key);
+    try {
+      await rpc("sh_admin_set_notification_event", {
+        p_event_key: row.event_key,
+        p_in_app_enabled: next.in_app_enabled,
+        p_email_enabled: next.email_enabled,
+      });
+      setEvents((current) => current.map((item) => item.event_key === row.event_key ? next : item));
+      toast("Notification setting saved");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not save this setting");
+    } finally {
+      setSavingKey(null);
+    }
+  }
+
+  const categories = [...new Set(events.map((event) => event.category))];
+
+  return (
+    <section className="grid gap-6">
+      <div>
+        <h1 className="text-3xl">Notifications</h1>
+        <p className="mt-2 max-w-2xl text-sm text-muted">
+          Choose which account events should create an in-app alert or an email queue item. All channels start turned off. Members can also turn off email notices in their own Settings.
+        </p>
+      </div>
+
+      <div className="grid gap-2 border border-border p-4 text-sm">
+        <p className="font-semibold">Email delivery status</p>
+        <p className="text-muted">
+          Email choices are queued only. Actual sending is not active until a verified sender, email provider key and delivery worker are configured.
+        </p>
+      </div>
+
+      {loading ? <HeartbeatLoader label="Loading notification events" /> : null}
+      {!loading && events.length === 0 ? <p className="text-sm text-muted">No notification events were returned.</p> : null}
+
+      {categories.map((category) => (
+        <div key={category} className="grid gap-2">
+          <h2 className="text-lg font-semibold">{category}</h2>
+          {events.filter((event) => event.category === category).map((event) => (
+            <article key={event.event_key} className="grid gap-3 border-b border-border py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold">{event.label}</h3>
+                <p className="mt-1 text-xs leading-relaxed text-muted">{event.description}</p>
+              </div>
+              <div className="flex flex-wrap gap-4 text-sm">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={event.in_app_enabled}
+                    disabled={savingKey === event.event_key}
+                    onChange={(e) => void save(event, { in_app_enabled: e.target.checked })}
+                  />
+                  In-app
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={event.email_enabled}
+                    disabled={savingKey === event.event_key}
+                    onChange={(e) => void save(event, { email_enabled: e.target.checked })}
+                  />
+                  Email queue
+                </label>
+              </div>
+            </article>
+          ))}
+        </div>
+      ))}
+    </section>
   );
 }
 

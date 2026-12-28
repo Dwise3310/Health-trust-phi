@@ -15,11 +15,7 @@ export default function HowItWorksPage() {
         <p className="text-sm text-primary">The mechanics</p>
         <h1 className="mt-2 text-4xl md:text-5xl">How Sure Health works</h1>
         <p className="mt-4 text-lg leading-relaxed text-muted">
-          Sure Health is a membership, not an insurance policy and not a
-          free clinic. You buy a tier. That tier gives you a Care Quota: a
-          percentage of consultation and diagnosis that {HOSPITAL.name} will
-          treat as covered, for the life of the plan, refreshing every three
-          months.
+          Sure Health is a membership programme, not an insurance policy or a free clinic. Your plan gives you a Care Quota for eligible consultations and diagnosis at {HOSPITAL.name}. The exact amount covered is confirmed by the consultant when you attend.
         </p>
 
         <section className="mt-12 grid gap-4">
@@ -34,19 +30,14 @@ export default function HowItWorksPage() {
             you (or a code holder) present.
           </p>
           <p className="text-sm leading-relaxed text-muted">
-            Every plan starts with 100% Care Quota at purchase. It then resets
-            to 100% every three months, up to the number of quota windows in
-            that tier. An upgrade starts a new plan at 100% and restarts its
-            schedule. Unused quota does not carry forward. Previously issued
-            family codes remain usable and keep their own remaining balances
-            across a refresh or upgrade.
+            Every plan starts with 100% Care Quota when purchased. A successful upgrade also resets the new plan to 100%. There are no automatic quarterly resets. Family codes already issued remain active and keep their own remaining balances after a plan change.
           </p>
           <div className="grid gap-3 md:grid-cols-3">
             {Object.values(TIERS).map((tier) => (
               <article key={tier.id} className="grid content-start gap-2 border border-border p-4">
                 <h3 className="font-semibold">{tier.name}</h3>
-                <p className="text-sm text-muted">{tier.durationMonths} months · {tier.quotaWindows} quota windows</p>
-                <p className="text-sm">{tier.quotaSchedule}</p>
+                <p className="text-sm text-muted">{tier.durationMonths} months · {tier.queue === 1 ? "First" : tier.queue === 2 ? "Second" : "Third"} queue priority</p>
+                <p className="text-sm">{tier.inherits || "Core Sure Health benefits."}</p>
               </article>
             ))}
           </div>

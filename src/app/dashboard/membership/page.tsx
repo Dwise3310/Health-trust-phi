@@ -17,8 +17,6 @@ type Sub = {
   tier: TierId;
   expires_at: string;
   quota_remaining: number;
-  quota_refreshes_used: number;
-  next_refresh_at: string;
 };
 
 export default function MembershipPage() {
@@ -41,7 +39,7 @@ export default function MembershipPage() {
     if (wallet) setBalance(Number(wallet.health_balance || 0));
     const { data: row } = await supabase
       .from("subscriptions")
-      .select("tier, expires_at, quota_remaining, quota_refreshes_used, next_refresh_at")
+      .select("tier, expires_at, quota_remaining")
       .eq("user_id", userId)
       .eq("active", true)
       .maybeSingle();
@@ -59,13 +57,6 @@ export default function MembershipPage() {
   }, []);
 
   const live = Boolean(sub && new Date(sub.expires_at) > new Date());
-  const activeWindow = sub
-    ? Math.min(Number(sub.quota_refreshes_used) + 1, TIERS[sub.tier].quotaWindows)
-    : 0;
-  const nextRefreshDate =
-    sub && new Date(sub.next_refresh_at) < new Date(sub.expires_at)
-      ? new Date(sub.next_refresh_at).toLocaleDateString("en-NG")
-      : null;
 
   // Same rule as the database: while a plan is live you can only move up.
   function lockReason(id: TierId): string | null {
@@ -97,20 +88,15 @@ export default function MembershipPage() {
   return (
     <main className="grid gap-6">
       <PageHeader eyebrow="Care" title="Choose a plan">
-        Plans are paid from your Health wallet. You have {formatHealth(balance)} (about{" "}
-        {formatNaira(nairaFromHealth(balance))}). You can move up while a plan is live. You
-        cannot move down until it ends.
+        Pay with your Health wallet. You have {formatHealth(balance)} (about{" "}
+        {formatNaira(nairaFromHealth(balance))}). You can upgrade while your plan is active; downgrades are available after it expires.
       </PageHeader>
 
       {sub && live ? (
         <section className="grid gap-1 border border-border p-4">
-          <p className="font-semibold">
-            {TIERS[sub.tier].name} · Quota window {activeWindow} of {TIERS[sub.tier].quotaWindows}
-          </p>
+          <p className="font-semibold">{TIERS[sub.tier].name} is active</p>
           <p className="text-sm text-muted">
-            {nextRefreshDate
-              ? `Next Care Quota reset: ${nextRefreshDate}.`
-              : "No further timed quota reset is scheduled before this plan expires."}
+            A successful purchase or upgrade starts your Care Quota at 100%. Existing family codes keep their own remaining balances.
           </p>
         </section>
       ) : null}
@@ -150,17 +136,15 @@ export default function MembershipPage() {
                 </div>
                 <div>
                   <dt className="text-xs text-muted">Care Quota</dt>
-                  <dd className="font-semibold">100% per quota window</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted">Quota windows</dt>
-                  <dd className="font-semibold">{tier.quotaWindows}</dd>
+                  <dd className="font-semibold">Starts at 100%</dd>
                 </div>
               </dl>
               <p className="text-xs leading-relaxed text-muted">
-                {tier.quotaSchedule}. A purchase or upgrade starts a fresh 100% quota window. Timed refreshes also reset it to 100%; previously issued family codes remain usable with their own balances.
+                Your Care Quota resets to 100% when you purchase or upgrade. Family codes already issued keep their own remaining balances.
               </p>
-
+              {tier.inherits ? (
+                <p className="text-sm font-semibold">{tier.inherits}</p>
+              ) : null}
               <ul className="grid gap-2 text-sm">
                 {tier.perks.map((p) => (
                   <li key={p} className="flex items-start gap-2">
@@ -218,7 +202,7 @@ export default function MembershipPage() {
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted">
               {TIERS[pick].priceHealth} Health (about {formatNaira(nairaFromHealth(TIERS[pick].priceHealth))})
-              leaves your wallet. Your Care Quota starts at 100%, then follows this schedule: {TIERS[pick].quotaSchedule.toLowerCase()}. Existing family codes remain usable with their own balances. Your current plan, if any, is replaced.
+              will be deducted from your wallet. Your new plan starts with 100% Care Quota. Any family codes you have already issued keep their own remaining balances.
             </p>
             <div className="mt-6 grid gap-2">
               <ActionButton variant="primary" onClick={() => pay(pick)} disabled={busy}>

@@ -12,13 +12,9 @@ type Sub = {
   tier: TierId;
   expires_at: string;
   quota_remaining: number;
-  quota_refreshes_used: number;
-  next_refresh_at: string;
 };
 
 type Visit = { id: number; kind: string; scheduled_at: string; duration_min: number };
-type Notice = { id: number; title: string; body: string; at: string };
-
 function greeting() {
   const h = new Date().getHours();
   if (h < 12) return "Good morning";
@@ -41,7 +37,6 @@ export default function HomePage() {
   const [sub, setSub] = useState<Sub | null>(null);
   const [visit, setVisit] = useState<Visit | null>(null);
   const [doneMissions, setDoneMissions] = useState<string[]>([]);
-  const [notices, setNotices] = useState<Notice[]>([]);
 
   useEffect(() => {
     const supabase = createClient();
@@ -57,7 +52,7 @@ export default function HomePage() {
         supabase.from("wallets").select("health_balance").eq("user_id", uid).maybeSingle(),
         supabase
           .from("subscriptions")
-          .select("tier, expires_at, quota_remaining, quota_refreshes_used, next_refresh_at")
+          .select("tier, expires_at, quota_remaining")
           .eq("user_id", uid)
           .eq("active", true)
           .maybeSingle(),
@@ -80,11 +75,6 @@ export default function HomePage() {
       setSub((subRow.data as Sub) || null);
       setVisit((visitRow.data as Visit) || null);
       setDoneMissions((missionRows.data || []).map((r: { mission_id: string }) => r.mission_id));
-      const { data: board } = await supabase.rpc("sh_my_board");
-      const list = board && typeof board === "object" && "notices" in board
-        ? (board as { notices: Notice[] }).notices
-        : [];
-      setNotices(Array.isArray(list) ? list.slice(0, 5) : []);
       setLoaded(true);
     });
 
@@ -95,11 +85,6 @@ export default function HomePage() {
 
   const plan = sub ? TIERS[sub.tier] : null;
   const remaining = sub ? Math.max(0, Math.min(100, Number(sub.quota_remaining))) : 0;
-  const currentWindow = sub ? Math.min(Number(sub.quota_refreshes_used) + 1, TIERS[sub.tier].quotaWindows) : 0;
-  const nextRefreshDate =
-    sub && new Date(sub.next_refresh_at) < new Date(sub.expires_at)
-      ? new Date(sub.next_refresh_at).toLocaleDateString("en-NG")
-      : null;
   const nextSteps = MISSIONS.filter((m) => !doneMissions.includes(m.id)).slice(0, 3);
 
   return (
@@ -139,7 +124,7 @@ export default function HomePage() {
                   <div className="h-full rounded-full bg-primary" style={{ width: `${remaining}%` }} />
                 </div>
                 <p className="mt-2 text-xs text-muted">
-                  Quota window {currentWindow} of {plan.quotaWindows}. {nextRefreshDate ? `Next reset: ${nextRefreshDate}.` : "No further timed reset is scheduled before expiry."}
+                  Your Care Quota resets to 100% when you purchase or upgrade. Existing family codes keep their own remaining balances.
                 </p>
               </div>
             </>
@@ -200,20 +185,6 @@ export default function HomePage() {
           )}
         </section>
       </div>
-
-      {notices.length > 0 ? (
-        <section className="grid gap-2">
-          <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-muted">From the desk</h2>
-          <ul>
-            {notices.map((note) => (
-              <li key={note.id} className="border-b border-border py-3 text-sm">
-                <p className="font-semibold">{note.title}</p>
-                <p className="mt-1 text-muted">{note.body}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
 
       <section className="grid gap-3">
         <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-muted">Do something</h2>

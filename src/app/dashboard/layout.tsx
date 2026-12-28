@@ -7,6 +7,7 @@ import { AccountMenu } from "@/components/account-menu";
 import { DashDock, DashSidebar } from "@/components/dash-dock";
 import { HeartbeatLoader } from "@/components/heartbeat-loader";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { NotificationBell } from "@/components/notification-bell";
 import { HOSPITAL } from "@/lib/constants";
 import { SESSION_MAX_AGE } from "@/lib/session";
 import { createClient } from "@/lib/supabase/client";
@@ -117,6 +118,7 @@ export default function DashboardLayout({
             </span>
           </Link>
           <div className="flex items-center gap-2">
+            <NotificationBell />
             <ThemeToggle />
             <AccountMenu name={mini.name} avatarUrl={mini.avatar} onSignOut={signOut} />
           </div>
@@ -129,6 +131,7 @@ export default function DashboardLayout({
           <div className="sticky top-0 z-40 hidden items-center justify-between border-b border-border bg-bg/90 px-8 py-3 backdrop-blur-md lg:flex">
             <p className="text-sm text-muted">{mini.name}</p>
             <div className="flex items-center gap-2">
+              <NotificationBell />
               <ThemeToggle />
               <AccountMenu name={mini.name} avatarUrl={mini.avatar} onSignOut={signOut} />
             </div>

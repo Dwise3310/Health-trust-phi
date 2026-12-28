@@ -33,8 +33,6 @@ type Sub = {
   expires_at: string;
   quota_percent: number;
   quota_remaining: number;
-  quota_refreshes_used: number;
-  next_refresh_at: string;
 };
 type Currency = "health" | "ngn" | "usd" | "eur";
 type Tab = "overview" | "codes" | "activity";
@@ -92,7 +90,7 @@ export default function WalletPage() {
       }
       const { data: row } = await supabase
         .from("subscriptions")
-        .select("tier, started_at, expires_at, quota_percent, quota_remaining, quota_refreshes_used, next_refresh_at")
+        .select("tier, started_at, expires_at, quota_percent, quota_remaining")
         .eq("user_id", userId)
         .eq("active", true)
         .maybeSingle();
@@ -201,11 +199,6 @@ export default function WalletPage() {
   const plan = sub ? TIERS[sub.tier] : null;
   const used = sub ? Number(sub.quota_percent) - Number(sub.quota_remaining) : 0;
   const remaining = sub ? Math.max(0, Math.min(100, Number(sub.quota_remaining))) : 0;
-  const currentWindow = sub ? Math.min(Number(sub.quota_refreshes_used) + 1, TIERS[sub.tier].quotaWindows) : 0;
-  const nextRefreshDate =
-    sub && new Date(sub.next_refresh_at) < new Date(sub.expires_at)
-      ? new Date(sub.next_refresh_at).toLocaleDateString("en-NG")
-      : null;
   const visibleTx = tx.filter((row) => TEST_FAUCET || row.kind !== "test_credit");
 
   return (
@@ -248,7 +241,7 @@ export default function WalletPage() {
                   Active until {new Date(sub.expires_at).toLocaleDateString("en-NG")}. Every purchase or upgrade starts the plan at 100%.
                 </p>
                 <p className="text-xs text-muted">
-                  Quota window {currentWindow} of {plan.quotaWindows}. {nextRefreshDate ? `Next reset: ${nextRefreshDate}.` : "No further timed reset is scheduled before expiry."}
+                  Care Quota resets to 100% when you purchase or upgrade. Previously issued family codes keep their own remaining balances.
                 </p>
                 <div>
                   <div className="flex items-baseline justify-between text-sm">
@@ -258,7 +251,7 @@ export default function WalletPage() {
                   <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-border" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining} aria-label="Care Quota remaining">
                     <div className="h-full rounded-full bg-primary" style={{ width: `${remaining}%` }} />
                   </div>
-                  <p className="mt-2 text-xs text-muted">{used}% allocated from this quota window. Previously issued family codes remain usable through refreshes and plan changes, with their own remaining balances.</p>
+                  <p className="mt-2 text-xs text-muted">{used}% of your current Care Quota has been allocated. Existing family codes keep their own remaining balances when you purchase or upgrade.</p>
                 </div>
                 {sub.tier !== "prime" ? (
                   <NavLink href="/dashboard/membership" className="text-sm font-semibold text-primary">
