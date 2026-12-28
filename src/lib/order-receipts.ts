@@ -88,10 +88,6 @@ function receiptTotals(receipt: PharmacyReceipt) {
 
 function metadataRows(receipt: PharmacyReceipt) {
   const rows: Array<[string, string]> = [
-    ["Invoice", receipt.orderNumber],
-  ];
-  if (receipt.transactionId) rows.push(["Trans ID", receipt.transactionId]);
-  rows.push(
     ["Date", dateLabel(receipt.createdAt)],
     ["Member", receipt.memberName || "Sure Health member"],
   );
@@ -166,7 +162,9 @@ export function printPharmacyReceipt(receipt: PharmacyReceipt, qrDataUrl?: strin
     .brand-name { margin: 0; font-size: 15px; font-weight: 700; }
     .hospital { margin: 2px 0 0; font-size: 10px; }
     .receipt-title { margin: 3mm 0 2mm; text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .04em; }
-    .meta { padding: 1mm 0 3mm; border-bottom: 1px dashed #777; }
+    .reference-line { display: flex; justify-content: space-between; gap: 3mm; padding: 2mm 0 3mm; border-bottom: 1px dashed #777; font-size: 9px; font-weight: 700; }
+    .reference-line span { min-width: 0; overflow-wrap: anywhere; }
+    .meta { padding: 2mm 0 3mm; border-bottom: 1px dashed #777; }
     .meta-row { display: flex; justify-content: space-between; gap: 3mm; margin: 1mm 0; align-items: flex-start; }
     .meta-label { flex: 0 0 20mm; color: #555; }
     .meta-value { flex: 1; text-align: right; overflow-wrap: anywhere; font-weight: 600; }
@@ -209,6 +207,10 @@ export function printPharmacyReceipt(receipt: PharmacyReceipt, qrDataUrl?: strin
       <p class="hospital">${escapeHtml(HOSPITAL.name)}</p>
     </header>
     <h1 class="receipt-title">PHARMACY RECEIPT</h1>
+    <div class="reference-line">
+      <span>INVOICE: ${escapeHtml(receipt.orderNumber)}</span>
+      ${receipt.transactionId ? `<span>TRANS ID: ${escapeHtml(receipt.transactionId)}</span>` : ""}
+    </div>
     <section class="meta">${meta}</section>
     <table aria-label="Pharmacy order items">
       <colgroup><col class="qty" /><col class="description" /><col class="price" /><col class="amount" /></colgroup>
@@ -297,6 +299,20 @@ export async function downloadPharmacyReceipt(
   doc.setFontSize(10);
   doc.text("PHARMACY RECEIPT", width / 2, y, { align: "center" });
   y += 6;
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.7);
+  doc.text(`INVOICE: ${receipt.orderNumber}`, left, y);
+  if (receipt.transactionId) {
+    const transactionLines = doc.splitTextToSize(`TRANS ID: ${receipt.transactionId}`, 31) as string[];
+    doc.text(transactionLines, right, y, { align: "right" });
+    y += Math.max(4, transactionLines.length * 3.2);
+  } else {
+    y += 4;
+  }
+  doc.setLineWidth(0.25);
+  doc.line(left, y, right, y);
+  y += 4;
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7.5);

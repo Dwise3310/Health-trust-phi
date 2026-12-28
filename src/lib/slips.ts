@@ -126,7 +126,7 @@ export async function downloadSlip(
   const address = doc.splitTextToSize(HOSPITAL.address, 120);
   doc.text(address, left, y);
   y += address.length * 4.5 + 2;
-  doc.text(`Phone ${escapeHtml(PHONE)}`, left, y);
+  doc.text(`Phone ${PHONE}`, left, y);
   y += 5;
   doc.text(HOSPITAL.email, left, y);
   doc.text(`Ref ${ref}`, 192, y, { align: "right" });

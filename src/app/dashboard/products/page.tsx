@@ -323,8 +323,8 @@ export default function PharmacyPage() {
                           <p className="text-xs uppercase tracking-wide text-muted">Order contents</p>
                           <p className="mt-1 text-sm font-semibold">{order.item_count} units · {formatHealth(Number(order.amount))}</p>
                         </div>
-                        <span className="font-mono text-xs text-muted">
-                          {order.transaction_id || "Transaction reference unavailable"}
+                        <span className="break-all font-mono text-xs text-muted">
+                          {order.transaction_id ? `Trans ID: ${order.transaction_id}` : "Transaction reference unavailable"}
                         </span>
                       </div>
 

@@ -809,6 +809,9 @@ function PharmacyOrdersPane() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="font-mono text-sm font-semibold">{order.order_number}</p>
+                  {order.transaction_id ? (
+                    <p className="mt-1 break-all font-mono text-xs text-muted">Trans ID: {order.transaction_id}</p>
+                  ) : null}
                   <p className="mt-1 font-semibold">{order.member}</p>
                   <p className="text-xs text-muted">{order.email} {order.phone ? `· ${order.phone}` : ""}</p>
                 </div>
