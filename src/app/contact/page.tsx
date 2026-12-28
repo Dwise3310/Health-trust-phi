@@ -65,7 +65,7 @@ export default function ContactPage() {
     setMessage("");
     setConsent(false);
     setSent(true);
-    setStatus("The desk has your enquiry. If you are signed in, the reply shows on this page and on your member home under From the desk.");
+    setStatus("Your enquiry has been sent. If you are signed in, hospital replies will appear on this page and in your Notifications.");
   }
 
   return (
