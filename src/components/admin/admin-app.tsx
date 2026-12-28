@@ -300,7 +300,7 @@ export function AdminApp() {
         <main className="mx-auto grid max-w-md gap-4 px-4 py-12">
           <h1 className="text-3xl">Verify your email</h1>
           <p className="text-sm leading-relaxed text-muted">A confirmation message has been sent to {email}. Open it to verify the address. Then return to /admin, choose Existing account, and use the access code as the temporary password and invitation code.</p>
-          <button type="button" className="text-sm font-semibold text-primary" onClick={() => setUseExistingAccount(true)}>Continue after email verification</button>
+          <button type="button" className="text-sm font-semibold text-primary" onClick={() => { setUseExistingAccount(true); setExistingPassword(accessCode); setPhase("login"); }}>Continue after email verification</button>
         </main>
       ) : null}
 
