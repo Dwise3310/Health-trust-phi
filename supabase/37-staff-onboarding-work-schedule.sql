@@ -969,7 +969,7 @@ notify pgrst, 'reload schema';
 -- Row locks serialize concurrent attempts.
 -- ---------------------------------------------------------------------------
 
-create or replace function public.sh_admin_check_code(p_code text)
+create or replace function public.sh_admin_check_code_limited(p_code text)
 returns boolean
 language plpgsql
 security definer
@@ -1022,7 +1022,7 @@ begin
   if not public.sh_admin_is_super() and not public.sh_admin_schedule_open() then
     raise exception 'The staff desk is outside its scheduled working hours';
   end if;
-  if not public.sh_admin_check_code(p_code) then
+  if not public.sh_admin_check_code_limited(p_code) then
     return json_build_object('verified',false,'message','Authenticator code is incorrect or temporarily locked. Five failed attempts trigger a 15-minute lock.');
   end if;
   update public.staff_security
@@ -1047,7 +1047,7 @@ begin
   if not exists(select 1 from public.staff_security where user_id=auth.uid() and totp_enabled) then
     raise exception 'Set up the authenticator first';
   end if;
-  if not public.sh_admin_check_code(p_code) then
+  if not public.sh_admin_check_code_limited(p_code) then
     return json_build_object('verified',false,'message','Authenticator code is incorrect or temporarily locked. Five failed attempts trigger a 15-minute lock.');
   end if;
   update public.staff_security
@@ -1218,8 +1218,8 @@ begin
 end;
 $function$;
 
-revoke all on function public.sh_admin_check_code(text) from public,anon;
-grant execute on function public.sh_admin_check_code(text) to authenticated;
+revoke all on function public.sh_admin_check_code(text) from public,anon,authenticated;
+revoke all on function public.sh_admin_check_code_limited(text) from public,anon,authenticated;
 revoke all on function public.sh_admin_check_staff_invite(text,text) from public;
 grant execute on function public.sh_admin_check_staff_invite(text,text) to anon,authenticated;
 revoke all on function public.sh_admin_accept_invite(text) from public,anon;
