@@ -602,7 +602,7 @@ begin
     raise exception 'The staff desk is outside its scheduled working hours';
   end if;
   update public.staff_security
-  set must_change_password=false,verified_until=null
+  set must_change_password=false,verified_until=case when totp_enabled and verified_until>now() then verified_until else null end
   where user_id=auth.uid() and must_change_password=true;
   if not found then raise exception 'No temporary password change is pending'; end if;
   perform public.sh_admin_audit('staff_password_changed','Temporary access code replaced');
