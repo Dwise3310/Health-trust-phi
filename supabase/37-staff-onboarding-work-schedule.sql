@@ -2,6 +2,9 @@
 -- Run manually in Supabase SQL Editor after reviewing the deployment plan.
 -- No member, wallet, clinical or transaction records are dropped.
 
+alter table public.staff_security
+  add column if not exists verified_shift_day date;
+
 alter table public.staff_invites
   add column if not exists access_code_hash text,
   add column if not exists access_code_attempts integer not null default 0,
@@ -362,7 +365,7 @@ begin
 
   schedule_open := public.sh_admin_schedule_open();
   if not schedule_open and not public.sh_admin_is_super() then
-    update public.staff_security set verified_until=null
+    update public.staff_security set verified_until=null,verified_shift_day=null
     where user_id=uid and verified_until is not null;
     if found then
       perform public.sh_admin_audit('staff_schedule_logout','Automatic sign-out at scheduled closing time');
@@ -450,7 +453,7 @@ begin
     raise exception 'The staff desk is outside its scheduled working hours';
   end if;
   perform public.sh_admin_check_code(p_code);
-  update public.staff_security set totp_enabled=true,verified_until=now()+interval '12 hours'
+  update public.staff_security set totp_enabled=true,verified_until=now()+interval '12 hours',verified_shift_day=public.sh_admin_current_shift_day()
   where user_id=auth.uid();
   perform public.sh_admin_audit('totp_on','Authenticator turned on');
   return public.sh_admin_status();
@@ -472,7 +475,7 @@ begin
     raise exception 'Set up the authenticator first';
   end if;
   perform public.sh_admin_check_code(p_code);
-  update public.staff_security set verified_until=now()+interval '12 hours' where user_id=auth.uid();
+  update public.staff_security set verified_until=now()+interval '12 hours',verified_shift_day=public.sh_admin_current_shift_day() where user_id=auth.uid();
   perform public.sh_admin_audit('totp_ok','Staff desk unlocked');
   return public.sh_admin_status();
 end;
@@ -588,6 +591,7 @@ begin
     raise exception 'The super admin role cannot be changed here';
   end if;
   update public.staff_assignments set role_id=p_role_id where user_id=target;
+  update public.staff_security set verified_until=null,verified_shift_day=null where user_id=target;
   perform public.sh_admin_audit('staff_role_changed',em || ' · role ' || p_role_id);
 end;
 $function$;
@@ -606,7 +610,7 @@ begin
     raise exception 'The staff desk is outside its scheduled working hours';
   end if;
   update public.staff_security
-  set must_change_password=false,verified_until=case when totp_enabled and verified_until>now() then verified_until else null end
+  set must_change_password=false,verified_until=case when totp_enabled and verified_until>now() then verified_until else null end,verified_shift_day=case when totp_enabled and verified_until>now() then verified_shift_day else null end
   where user_id=auth.uid() and must_change_password=true;
   if not found then raise exception 'No temporary password change is pending'; end if;
   perform public.sh_admin_audit('staff_password_changed','Temporary access code replaced');
@@ -759,7 +763,7 @@ set search_path = pg_catalog, public, extensions, pg_temp
 as $function$
 begin
   if auth.uid() is null then return; end if;
-  update public.staff_security set verified_until=null
+  update public.staff_security set verified_until=null,verified_shift_day=null
   where user_id=auth.uid() and verified_until is not null;
   if found then
     perform public.sh_admin_audit('staff_desk_locked','Staff desk session locked');
@@ -869,3 +873,76 @@ begin
   );
 end;
 $function$;
+
+create or replace function public.sh_admin_current_shift_day()
+returns date
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  s public.staff_work_schedule%rowtype;
+  local_now timestamp;
+begin
+  select * into s from public.staff_work_schedule where id=1;
+  if not found or not s.enabled or s.start_time is null or s.end_time is null then return null; end if;
+  local_now := now() at time zone s.timezone_name;
+  if s.start_time >= s.end_time and local_now::time < s.end_time then
+    return local_now::date - 1;
+  end if;
+  return local_now::date;
+end;
+$function$;
+
+create or replace function public.sh_admin_verified()
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  security_row public.staff_security%rowtype;
+  schedule_enabled boolean := false;
+  current_shift date;
+begin
+  select * into security_row
+  from public.staff_security
+  where user_id=auth.uid();
+  if not found or not security_row.totp_enabled or security_row.verified_until is null or security_row.verified_until <= now() then
+    return false;
+  end if;
+  if public.sh_admin_is_super() then return true; end if;
+
+  select enabled into schedule_enabled from public.staff_work_schedule where id=1;
+  if coalesce(schedule_enabled,false) then
+    if not public.sh_admin_schedule_open() then return false; end if;
+    current_shift := public.sh_admin_current_shift_day();
+    if security_row.verified_shift_day is distinct from current_shift then return false; end if;
+  end if;
+  return true;
+end;
+$function$;
+
+create or replace function public.sh_admin_set_staff(p_user_id uuid,p_active boolean)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  if not public.sh_admin_is_super() or not public.sh_admin_verified() then
+    raise exception 'Only the verified super admin can change staff access';
+  end if;
+  if exists(select 1 from public.admin_allowlist a join auth.users u on lower(u.email)=lower(a.email) where u.id=p_user_id and a.is_super) then
+    raise exception 'The super admin access cannot be paused here';
+  end if;
+  update public.staff_assignments set active=p_active where user_id=p_user_id;
+  if not found then raise exception 'Staff access not found'; end if;
+  update public.staff_security set verified_until=null,verified_shift_day=null where user_id=p_user_id;
+  perform public.sh_admin_audit('staff_active',p_user_id::text || ' ' || case when p_active then 'restored' else 'paused' end);
+end;
+$function$;
+
+revoke all on function public.sh_admin_current_shift_day() from public,anon,authenticated;
