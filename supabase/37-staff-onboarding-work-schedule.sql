@@ -911,6 +911,7 @@ declare
   schedule_enabled boolean := false;
   current_shift date;
 begin
+  if not public.sh_admin_is_allowed() then return false; end if;
   select * into security_row
   from public.staff_security
   where user_id=auth.uid();
