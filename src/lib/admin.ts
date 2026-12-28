@@ -48,5 +48,6 @@ export type AdminStatus = {
 
 export function canSee(status: AdminStatus, perm: string) {
   if (status.super) return true;
+  if (perm === "roles.manage") return false;
   return (status.permissions || []).includes(perm);
 }
