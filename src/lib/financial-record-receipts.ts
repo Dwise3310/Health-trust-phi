@@ -49,6 +49,7 @@ function rows(record: FinancialRecord) {
     ["Member", record.member],
     ["Email", record.email || "-"],
     ["Phone", record.phone || "-"],
+    ["Funding account number", record.account_id || "-"],
     ["Amount", money(record.amount)],
     ["Bank", record.bank_name || "-"],
     ["Account name", record.bank_account_name || "-"],
