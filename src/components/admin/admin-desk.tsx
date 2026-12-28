@@ -1363,16 +1363,16 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
   const [scheduleBusy,setScheduleBusy] = useState(false);
   const [scheduleSaving,setScheduleSaving] = useState(false);
 
-  async function loadUses(value:string) {
+  const loadUses = useCallback(async (value:string) => {
     try {
       const rows = await rpc<CodeUse[]>("sh_admin_code_uses",{p_code:value});
       setUses(Array.isArray(rows) ? rows : []);
     } catch { setUses([]); }
-  }
+  },[]);
 
-  async function audit(action:"lookup"|"print"|"download"|"qr_scan",details:string) {
+  const audit = useCallback(async (action:"lookup"|"print"|"download"|"qr_scan",details:string) => {
     await rpc("sh_admin_audit_reception",{p_action:action,p_details:details});
-  }
+  },[]);
 
   const lookupReference = useCallback(async (value:string,scanned=false) => {
     const input = value.trim().toUpperCase().replace(/\s+/g,"");
@@ -1407,7 +1407,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
       setHit(null); setUses([]); setCard(null); setVisitHit(null); setOrderHit(null); setFinancialHit(null);
       toast(error instanceof Error ? error.message : "No matching record was found");
     } finally { setLookupBusy(false); }
-  },[toast]);
+  },[toast,audit,loadUses]);
 
   useEffect(() => {
     if (!scannerOpen) return;
