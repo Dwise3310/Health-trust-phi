@@ -1334,670 +1334,329 @@ function infoRows(hit: CodeHit): SlipRow[] {
   ];
 }
 
-function ReceptionPane() {
+type ReceptionTab = "overview" | "care" | "activity" | "schedule";
+type ReceptionAudit = { action: string; details: string; at: string };
+type WorkSchedule = { enabled: boolean; timezone: string; start_time: string | null; end_time: string | null; weekdays: number[]; open: boolean };
+
+function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
   const { toast } = useToast();
-  const [code, setCode] = useState("");
-  const [hit, setHit] = useState<CodeHit | null>(null);
-  const [uses, setUses] = useState<CodeUse[]>([]);
-  const [used, setUsed] = useState("5");
-  const [note, setNote] = useState("");
-  const [cardCode, setCardCode] = useState("");
-  const [card, setCard] = useState<CardHit | null>(null);
-  const [orderNumber, setOrderNumber] = useState("");
-  const [orderHit, setOrderHit] = useState<PharmacyOrderHit | null>(null);
-  const [financialHit, setFinancialHit] = useState<FinancialRecord | null>(null);
-  const [orderBusy, setOrderBusy] = useState(false);
-  const [scannerOpen, setScannerOpen] = useState(false);
-  const [scannerError, setScannerError] = useState<string | null>(null);
-  const [scannerStatus, setScannerStatus] = useState("Camera scanner is closed.");
-  const [imageScanBusy, setImageScanBusy] = useState(false);
-  const orderVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [tab,setTab] = useState<ReceptionTab>("overview");
+  const [lookupCode,setLookupCode] = useState("");
+  const [lookupBusy,setLookupBusy] = useState(false);
+  const [hit,setHit] = useState<CodeHit|null>(null);
+  const [uses,setUses] = useState<CodeUse[]>([]);
+  const [used,setUsed] = useState("5");
+  const [note,setNote] = useState("");
+  const [card,setCard] = useState<CardHit|null>(null);
+  const [orderHit,setOrderHit] = useState<PharmacyOrderHit|null>(null);
+  const [financialHit,setFinancialHit] = useState<FinancialRecord|null>(null);
+  const [auditRows,setAuditRows] = useState<ReceptionAudit[]>([]);
+  const [activityBusy,setActivityBusy] = useState(false);
+  const [scanPanelOpen,setScanPanelOpen] = useState(false);
+  const [scannerOpen,setScannerOpen] = useState(false);
+  const [scannerError,setScannerError] = useState<string|null>(null);
+  const [scannerStatus,setScannerStatus] = useState("Choose camera or upload a QR image.");
+  const [imageScanBusy,setImageScanBusy] = useState(false);
+  const videoRef = useRef<HTMLVideoElement|null>(null);
+  const [schedule,setSchedule] = useState<WorkSchedule|null>(null);
+  const [scheduleBusy,setScheduleBusy] = useState(false);
+  const [scheduleSaving,setScheduleSaving] = useState(false);
 
-  async function loadUses(value: string) {
+  async function loadUses(value:string) {
     try {
-      const data = await rpc<CodeUse[]>("sh_admin_code_uses", { p_code: value });
-      setUses(Array.isArray(data) ? data : []);
-    } catch {
-      setUses([]);
-    }
+      const rows = await rpc<CodeUse[]>("sh_admin_code_uses",{p_code:value});
+      setUses(Array.isArray(rows) ? rows : []);
+    } catch { setUses([]); }
   }
 
-  async function lookup(e?: FormEvent) {
-    e?.preventDefault();
-    try {
-      const next = await rpc<CodeHit>("sh_admin_lookup_code", { p_code: code });
-      setHit(next);
-      await loadUses(next.code || code);
-    } catch (err) {
-      setHit(null);
-      setUses([]);
-      toast(err instanceof Error ? err.message : "No code");
-    }
+  async function audit(action:"lookup"|"print"|"download"|"qr_scan",details:string) {
+    await rpc("sh_admin_audit_reception",{p_action:action,p_details:details});
   }
 
-  async function redeem(e: FormEvent) {
-    e.preventDefault();
+  const lookupReference = useCallback(async (value:string,scanned=false) => {
+    const input = value.trim().toUpperCase().replace(/\s+/g,"");
+    if (!input) { toast("Enter or scan a supported Sure Health reference."); return; }
+    setLookupCode(input);
+    setLookupBusy(true);
+    setHit(null); setCard(null); setOrderHit(null); setFinancialHit(null);
     try {
-      const next = await rpc<CodeHit>("sh_admin_use_code", {
-        p_code: code,
-        p_percent: Number(used),
-        p_note: note,
-      });
-      setHit(next);
-      setNote("");
-      await loadUses(next.code || code);
-      toast("Code updated");
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not update the code");
-    }
-  }
-
-  function buildusageTable() {
-    return {
-      head: ["When", "Used", "Covered", "Staff"],
-      body: uses.map((row) => [
-        when(row.at),
-        `${row.percent}%`,
-        row.note || "-",
-        row.staff || "-",
-      ]),
-    };
-  }
-
-  const lookupReference = useCallback(async (value: string) => {
-    const input = value.trim().toUpperCase().replace(/\s+/g, "");
-    if (!input) {
-      toast("Enter or scan a pharmacy order, withdrawal or deposit ID.");
-      return;
-    }
-    setOrderNumber(input);
-    setOrderBusy(true);
-    setScannerError(null);
-    setOrderHit(null);
-    setFinancialHit(null);
-    try {
-      if (input.startsWith("SHW-")) {
-        const result = await rpc<FinancialRecord>("sh_admin_lookup_withdrawal", { p_withdrawal_id: input });
-        setFinancialHit(result);
+      if (scanned) await audit("qr_scan",input);
+      if (input.startsWith("SH-")) {
+        const result = await rpc<CodeHit>("sh_admin_lookup_code",{p_code:input});
+        setHit(result); await loadUses(result.code || input); setTab("care");
+      } else if (input.startsWith("SC-")) {
+        setCard(await rpc<CardHit>("sh_admin_lookup_card",{p_code:input})); setTab("overview");
+      } else if (input.startsWith("SHW-")) {
+        setFinancialHit(await rpc<FinancialRecord>("sh_admin_lookup_withdrawal",{p_withdrawal_id:input}));
+        await audit("lookup","Withdrawal " + input); setTab("overview");
       } else if (input.startsWith("SHD-")) {
-        const result = await rpc<FinancialRecord>("sh_admin_lookup_deposit", { p_deposit_id: input });
-        setFinancialHit(result);
+        setFinancialHit(await rpc<FinancialRecord>("sh_admin_lookup_deposit",{p_deposit_id:input}));
+        await audit("lookup","Deposit " + input); setTab("overview");
+      } else if (input.startsWith("SHO-")) {
+        setOrderHit(await rpc<PharmacyOrderHit>("sh_admin_lookup_order",{p_order_number:input}));
+        await audit("lookup","Pharmacy order " + input); setTab("overview");
       } else {
-        const result = await rpc<PharmacyOrderHit>("sh_admin_lookup_order", { p_order_number: input });
-        setOrderHit(result);
+        throw new Error("Unknown reference. Supported prefixes: SH-, SC-, SHO-, SHW- and SHD-.");
       }
+      setScanPanelOpen(false); setScannerOpen(false);
     } catch (error) {
-      setOrderHit(null);
-      setFinancialHit(null);
+      setHit(null); setUses([]); setCard(null); setOrderHit(null); setFinancialHit(null);
       toast(error instanceof Error ? error.message : "No matching record was found");
-    } finally {
-      setOrderBusy(false);
-    }
-  }, [toast]);
+    } finally { setLookupBusy(false); }
+  },[toast]);
+
   useEffect(() => {
     if (!scannerOpen) return;
-
     let disposed = false;
-    let stopAfterStart = false;
-    let controls: { stop(): void } | null = null;
-
+    let controls: {stop():void}|null = null;
     async function startCamera() {
-      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-        throw new Error("Camera scanning requires a secure HTTPS connection. Enter the order number or upload a QR image instead.");
-      }
-      setScannerStatus("Loading QR scanner...");
-      const { BrowserQRCodeReader } = await loadZXingBrowser();
+      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error("Camera scanning requires HTTPS. Upload a QR image or type the reference instead.");
+      setScannerStatus("Loading QR scanner…");
+      const {BrowserQRCodeReader} = await loadZXingBrowser();
       if (disposed) return;
-
-      const video = orderVideoRef.current;
-      if (!video) throw new Error("Camera preview could not be opened.");
-
-      setScannerStatus("Requesting camera access...");
+      if (!videoRef.current) throw new Error("Camera preview could not be opened.");
+      setScannerStatus("Requesting camera access…");
       const reader = new BrowserQRCodeReader();
-      const pendingControls = await reader.decodeFromVideoDevice(
-        undefined,
-        video,
-        (result) => {
-          if (disposed || !result || stopAfterStart) return;
-          stopAfterStart = true;
-          controls?.stop();
-          setScannerStatus("Order number detected.");
-          setScannerOpen(false);
-          void lookupReference(result.getText());
-        },
-      );
-      controls = pendingControls;
-
-      if (disposed || stopAfterStart) {
-        controls.stop();
-        return;
-      }
-      setScannerStatus("Camera ready. Hold the order QR code in view.");
+      controls = await reader.decodeFromVideoDevice(undefined,videoRef.current,(result) => {
+        if (disposed || !result) return;
+        const text = result.getText();
+        controls?.stop(); setScannerOpen(false); setScannerStatus("Reference detected.");
+        void lookupReference(text,true);
+      });
+      if (disposed) controls.stop();
+      else setScannerStatus("Camera ready. Hold the QR code steady in the frame.");
     }
-
-    void startCamera().catch((error: unknown) => {
-      if (disposed) return;
-      setScannerError(error instanceof Error ? error.message : "The camera could not be opened.");
-      setScannerStatus("Camera scanner unavailable.");
+    void startCamera().catch((error:unknown) => {
+      if (!disposed) { setScannerError(error instanceof Error ? error.message : "Camera unavailable."); setScannerStatus("Camera scanner unavailable."); }
     });
+    return () => { disposed = true; controls?.stop(); };
+  },[scannerOpen,lookupReference]);
 
-    return () => {
-      disposed = true;
-      controls?.stop();
-    };
-  }, [scannerOpen, lookupReference]);
-
-  async function scanOrderImage(file: File) {
-    if (!file) return;
-    setImageScanBusy(true);
-    setScannerError(null);
-    setScannerStatus("Reading QR image...");
-    const imageUrl = URL.createObjectURL(file);
+  async function scanImage(file:File) {
+    setImageScanBusy(true); setScannerError(null);
+    const url = URL.createObjectURL(file);
     try {
-      const { BrowserQRCodeReader } = await loadZXingBrowser();
+      const {BrowserQRCodeReader} = await loadZXingBrowser();
       const reader = new BrowserQRCodeReader();
-      const result = await reader.decodeFromImageUrl(imageUrl);
-      setScannerStatus("Order number detected.");
-      await lookupReference(result.getText());
+      const result = await reader.decodeFromImageUrl(url);
+      await lookupReference(result.getText(),true);
     } catch (error) {
-      setScannerError(error instanceof Error
-        ? error.message
-        : "No readable QR code was found. Try a clearer image or enter the order number.");
-      setScannerStatus("QR image could not be read.");
-    } finally {
-      URL.revokeObjectURL(imageUrl);
-      setImageScanBusy(false);
-    }
+      setScannerError(error instanceof Error ? error.message : "No readable QR code found. Try a clearer image or type the reference.");
+    } finally { URL.revokeObjectURL(url); setImageScanBusy(false); }
   }
 
-  async function lookupCard(e: FormEvent) {
-    e.preventDefault();
+  async function redeem(event:FormEvent) {
+    event.preventDefault();
+    if (!hit) return;
+    const percent = Number(used);
+    if (!Number.isFinite(percent) || percent <= 0 || percent > hit.remaining) {
+      toast("Enter a value above 0 and no greater than " + hit.remaining + "%."); return;
+    }
     try {
-      setCard(await rpc<CardHit>("sh_admin_lookup_card", { p_code: cardCode }));
-    } catch (err) {
-      setCard(null);
-      toast(err instanceof Error ? err.message : "No card");
-    }
+      const next = await rpc<CodeHit>("sh_admin_use_code",{p_code:hit.code,p_percent:percent,p_note:note});
+      setHit(next); setNote(""); setUsed("5"); await loadUses(next.code); toast("Care Quota use recorded");
+    } catch (error) { toast(error instanceof Error ? error.message : "Could not record this use"); }
   }
 
-  function cardRows(hitCard: CardHit): SlipRow[] {
-    return [
-      { label: "Card code", value: hitCard.code },
-      { label: "Card type", value: hitCard.type },
-      { label: "Paid", value: money(hitCard.cost) },
-      { label: "Status", value: hitCard.status },
-      { label: "Issued", value: when(hitCard.issued_at) },
-      { label: "Member", value: hitCard.member },
-      { label: "Email", value: hitCard.email || "-" },
-      { label: "Phone", value: hitCard.phone || "-" },
-      { label: "Plan", value: hitCard.tier },
-    ];
-  }
-
-  return (
-    <section className="grid max-w-xl gap-8">
-      <div>
-        <h1 className="text-3xl">Reception</h1>
-        <p className="mt-2 text-sm text-muted">
-          Check Care Quota codes, appointment cards and pharmacy order numbers. Order numbers can be typed, scanned from the member’s QR code or read by a handheld scanner.
-        </p>
-      </div>
-      <form className="flex gap-2" onSubmit={lookup}>
-        <input
-          value={code}
-          onChange={(e) => setCode(e.target.value.toUpperCase())}
-          placeholder="SH- code"
-          className="flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 font-mono"
-        />
-        <button type="submit" className="btn-press rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg">
-          Check
-        </button>
-      </form>
-      {hit ? (
-        <div className="grid gap-2 border-b border-border pb-4 text-sm">
-          <p className="font-semibold">{hit.member}</p>
-          <p className="text-muted">{hit.email} {hit.phone ? `· ${hit.phone}` : ""}</p>
-          <p>Plan {hit.tier} · plan quota left {hit.plan_quota ?? "none"}%</p>
-          <p>Code {hit.code} · {hit.remaining}% left of {hit.allocated}%</p>
-          <p className={hit.status === "active" ? "font-bold text-ok" : "font-bold text-danger"}>{hit.status === "active" ? "Active" : "Error"}</p>
-          <p className="text-muted">Funding account {hit.account_number || "none"} · issued {when(hit.issued_at)}</p>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
-            <button type="button" className="text-sm font-semibold text-primary" onClick={() => printSlip("Care Quota information", infoRows(hit))}>
-              Print information
-            </button>
-            <button type="button" className="text-sm font-semibold text-primary" onClick={() => void downloadSlip(`care-quota-${hit.code}.pdf`, "Care Quota information", infoRows(hit))}>
-              Download information
-            </button>
-            <button type="button" className="text-sm font-semibold text-primary" onClick={() => printSlip("Care Quota usage history", infoRows(hit).slice(0, 6), uses.length ? buildusageTable() : undefined)}>
-              Print usage history
-            </button>
-            <button type="button" className="text-sm font-semibold text-primary" onClick={() => void downloadSlip(`care-usage-${hit.code}.pdf`, "Care Quota usage history", infoRows(hit).slice(0, 6), uses.length ? buildusageTable() : undefined)}>
-              Download usage history
-            </button>
-          </div>
-          <h2 className="pt-3 text-sm font-semibold">Uses of this code</h2>
-          {uses.length === 0 ? <p className="text-muted">No desk use recorded yet.</p> : null}
-          {uses.map((row, i) => (
-            <p key={`${row.at}-${i}`} className="text-muted">
-              {when(row.at)} · {row.percent}% · {row.note || "No note"} · {row.staff || "Desk"}
-            </p>
-          ))}
-          <form className="mt-2 grid gap-2" onSubmit={redeem}>
-            <label className="grid gap-1 text-xs text-muted">
-              Percent used at the desk
-              <input value={used} onChange={(e) => setUsed(e.target.value)} inputMode="decimal" className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg" />
-            </label>
-            <label className="grid gap-1 text-xs text-muted">
-              What it covered
-              <input value={note} onChange={(e) => setNote(e.target.value)} className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg" />
-            </label>
-            <button type="submit" className="btn-press w-fit text-sm font-semibold text-primary">
-              Record use
-            </button>
-          </form>
-        </div>
-      ) : null}
-
-      <div className="grid gap-3 border-b border-border pb-6">
-        <div>
-          <h2 className="text-xl">Find a record</h2>
-          <p className="mt-1 text-sm text-muted">Enter or scan a pharmacy order (SHO), withdrawal (SHW) or deposit (SHD) ID. Withdrawal and deposit QR codes open the complete financial record.</p>
-        </div>
-        <form
-          className="flex flex-wrap gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void lookupReference(orderNumber);
-          }}
-        >
-          <input
-            value={orderNumber}
-            onChange={(event) => setOrderNumber(event.target.value.toUpperCase())}
-            placeholder="SHO-… / SHW-… / SHD-…"
-            autoComplete="off"
-            className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 font-mono text-sm"
-          />
-          <button type="submit" disabled={orderBusy} className="btn-press rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg disabled:opacity-50">
-            {orderBusy ? "Checking" : "Find record"}
-          </button>
-          <button
-            type="button"
-            className="rounded-lg border border-border px-4 py-2 text-sm font-semibold"
-            onClick={() => {
-              setScannerError(null);
-              setScannerOpen((open) => !open);
-            }}
-          >
-            {scannerOpen ? "Close camera" : "Scan with camera"}
-          </button>
-        </form>
-        {scannerOpen ? (
-          <div className="grid gap-2">
-            <video
-              ref={orderVideoRef}
-              muted
-              playsInline
-              autoPlay
-              className="max-h-72 w-full rounded-lg bg-black object-cover"
-              aria-label="Camera view for scanning a pharmacy order QR code"
-            />
-            <p className="text-sm text-muted" role="status">{scannerStatus}</p>
-            <p className="text-xs text-muted">Allow camera access when your browser asks, then hold the order QR code steady in the frame.</p>
-          </div>
-        ) : null}
-        <label className="grid w-fit gap-1 text-sm">
-          <span className="font-medium">Or upload a QR image</span>
-          <input
-            type="file"
-            accept="image/*"
-            disabled={imageScanBusy}
-            className="max-w-full text-xs text-muted file:mr-3 file:rounded-lg file:border file:border-border file:bg-bg file:px-3 file:py-2 file:text-sm file:font-semibold file:text-fg"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) void scanOrderImage(file);
-            }}
-          />
-        </label>
-        {imageScanBusy ? <p className="text-xs text-muted" role="status">Reading QR image...</p> : null}
-        {scannerError ? <p className="text-sm text-danger" role="alert">{scannerError}</p> : null}
-        <p className="text-xs text-muted">A handheld scanner can also type the order number into the field above.</p>
-
-        {financialHit ? (
-          <div className="grid gap-3 rounded-xl border border-border p-4 text-sm">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="grid gap-1">
-                <p className="font-mono font-semibold">{financialHit.record_id || `${financialHit.record_type}-${financialHit.internal_id}`}</p>
-                <p className="font-semibold">{financialHit.member}</p>
-                <p className="text-xs text-muted">{financialHit.email} {financialHit.phone ? `· ${financialHit.phone}` : ""}</p>
-                <p className="text-xs text-muted">Funding account {financialHit.account_id || "-"}</p>
-              </div>
-              <p className={`text-sm uppercase ${recordStatusClass(financialHit.status)}`}>
-                {financialHit.status === "successful" ? "SUCCESSFUL" : financialHit.status === "rejected" ? "REJECTED" : financialHit.status.toUpperCase()}
-              </p>
-            </div>
-            <div className="grid gap-1 border-t border-border pt-3">
-              <p className="font-semibold tabular-nums">{money(Number(financialHit.amount))}</p>
-              <p className="text-xs text-muted">{financialHit.record_type === "withdrawal" ? "Withdrawal" : "Deposit"} · {when(financialHit.created_at)}</p>
-              {financialHit.bank_name ? <p>Bank: {financialHit.bank_name}</p> : null}
-              {financialHit.bank_account_name ? <p>Account name: {financialHit.bank_account_name}</p> : null}
-              {financialHit.bank_account ? <p>Bank account: {financialHit.bank_account}</p> : null}
-              {financialHit.transaction_id ? <p>Wallet transaction: {financialHit.transaction_id}</p> : null}
-              {financialHit.handled_at ? <p>Handled: {when(financialHit.handled_at)} · {financialHit.handled_by || "System"}</p> : null}
-              {financialHit.detail ? <p className="whitespace-pre-wrap text-muted">{financialHit.detail}</p> : null}
-              {financialHit.note && financialHit.note !== financialHit.detail ? <p className="text-muted">Note: {financialHit.note}</p> : null}
-            </div>
-            <div className="flex flex-wrap gap-3 border-t border-border pt-3">
-              <button type="button" className="font-semibold text-primary" onClick={async () => {
-                const code = await QRCode.toDataURL(financialHit.record_id || String(financialHit.internal_id), { width: 512, margin: 4, errorCorrectionLevel: "H" });
-                if (!printFinancialRecord(financialHit,code)) toast("Allow pop-ups to print this record.");
-              }}>Print record</button>
-              <button type="button" className="font-semibold text-primary" onClick={async () => {
-                try {
-                  const code = await QRCode.toDataURL(financialHit.record_id || String(financialHit.internal_id), { width: 512, margin: 4, errorCorrectionLevel: "H" });
-                  await downloadFinancialRecord(financialHit,`${financialHit.record_type}-${financialHit.record_id || financialHit.internal_id}.pdf`,code);
-                } catch (error) { toast(error instanceof Error ? error.message : "Could not create PDF"); }
-              }}>Download record</button>
-            </div>
-          </div>
-        ) : null}
-        {orderHit ? (
-          <div className="grid gap-3 rounded-xl border border-border p-4 text-sm">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p className="font-mono text-sm font-semibold">{orderHit.order_number}</p>
-                <p className="mt-1 font-semibold">{orderHit.member}</p>
-                <p className="text-xs text-muted">{orderHit.email} {orderHit.phone ? `· ${orderHit.phone}` : ""}</p>
-                {orderHit.transaction_id ? (
-                  <p className="mt-1 font-mono text-xs text-muted">Transaction ID: {orderHit.transaction_id}</p>
-                ) : null}
-              </div>
-              <StatusChip label={orderHit.member_status} tone={statusTone(orderHit.member_status)} />
-            </div>
-
-            <div className="grid gap-2">
-              {orderHit.items.map((item,index) => (
-                <div key={item.sku || `${item.name}-${index}`} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-border pb-2 last:border-0">
-                  <div>
-                    <p className="font-medium">{item.name} × {item.quantity}</p>
-                    <p className="text-xs text-muted">{item.sku || "No SKU"} · {money(Number(item.unit_price))} each</p>
-                  </div>
-                  <p className="font-semibold tabular-nums">{money(Number(item.line_total))}</p>
-                </div>
-              ))}
-            </div>
-
-            <div className="grid gap-1 border-t border-border pt-3">
-              <p className="font-semibold">Total · {money(Number(orderHit.amount))}</p>
-              <p className="text-muted">{orderHit.fulfill === "pickup" ? "Pickup at the dispensary" : "Delivery"}</p>
-              {orderHit.ship_phone ? <p className="text-muted">Courier phone: {orderHit.ship_phone}</p> : null}
-              {orderHit.ship_address ? <p className="text-muted">{orderHit.ship_address}</p> : null}
-              {orderHit.ship_landmark ? <p className="text-muted">{orderHit.ship_landmark}</p> : null}
-              {orderHit.ship_state ? <p className="text-muted">{orderHit.ship_state}</p> : null}
-              {orderHit.carrier ? <p className="text-muted">Courier: {orderHit.carrier}</p> : null}
-              {orderHit.tracking_ref ? <p className="text-muted">Waybill: {orderHit.tracking_ref}</p> : null}
-              {orderHit.note ? <p className="text-muted">Note: {orderHit.note}</p> : null}
-              <p className="text-xs text-muted">Placed {when(orderHit.created_at)} · {orderHit.tier} member</p>
-            </div>
-
-            <PharmacyOrderReceiptActions
-              order={{
-                orderNumber: orderHit.order_number,
-                transactionId: orderHit.transaction_id,
-                createdAt: orderHit.created_at,
-                totalHealth: Number(orderHit.amount),
-                fulfilment: orderHit.fulfill,
-                status: orderHit.member_status,
-                memberName: orderHit.member,
-                memberEmail: orderHit.email,
-                memberPhone: orderHit.phone,
-                memberTier: orderHit.tier,
-                deliveryPhone: orderHit.ship_phone,
-                deliveryAddress: orderHit.ship_address,
-                deliveryState: orderHit.ship_state,
-                deliveryLandmark: orderHit.ship_landmark,
-                courier: orderHit.carrier,
-                trackingReference: orderHit.tracking_ref,
-                note: orderHit.note,
-                items: orderHit.items.map((item) => ({
-                  sku: item.sku,
-                  name: item.name,
-                  quantity: Number(item.quantity),
-                  unitPriceHealth: Number(item.unit_price),
-                  lineTotalHealth: Number(item.line_total),
-                })),
-              }}
-            />
-          </div>
-        ) : null}
-      </div>
-
-      <div className="grid gap-3">
-        <h2 className="text-xl">Appointment card</h2>
-        <p className="text-sm text-muted">The member shows an SC- code. Confirm the card type, then print or download the slip.</p>
-        <form className="flex gap-2" onSubmit={lookupCard}>
-          <input
-            value={cardCode}
-            onChange={(e) => setCardCode(e.target.value.toUpperCase())}
-            placeholder="SC- code"
-            className="flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 font-mono"
-          />
-          <button type="submit" className="btn-press rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg">
-            Check card
-          </button>
-        </form>
-        {card ? (
-          <div className="grid gap-2 text-sm">
-            <p className="font-semibold">{card.member} · {card.type} card</p>
-            <p>Code {card.code} · {card.status} · {money(card.cost)}</p>
-            <p className="text-muted">{card.email} {card.phone ? `· ${card.phone}` : ""} · plan {card.tier}</p>
-            <div className="flex flex-wrap gap-x-4 gap-y-2">
-              <button type="button" className="text-sm font-semibold text-primary" onClick={() => printSlip("Appointment card", cardRows(card))}>
-                Print card slip
-              </button>
-              <button type="button" className="text-sm font-semibold text-primary" onClick={() => void downloadSlip(`appointment-${card.code}.pdf`, "Appointment card", cardRows(card))}>
-                Download card slip
-              </button>
-            </div>
-          </div>
-        ) : null}
-      </div>
-    </section>
-  );
-}
-
-const CHART_KINDS = [
-  { id: "complaint", label: "Complaint" },
-  { id: "diagnosis", label: "Diagnosis" },
-  { id: "medication", label: "Medication" },
-  { id: "progress", label: "Progress" },
-  { id: "plan", label: "Plan" },
-  { id: "next_visit", label: "Next visit" },
-];
-
-function PatientsPane() {
-  const { toast } = useToast();
-  const [q, setQ] = useState("");
-  const [list, setList] = useState<PatientSum[]>([]);
-  const [folder, setFolder] = useState<PatientFolder | null>(null);
-  const [notes, setNotes] = useState<ChartNote[]>([]);
-  const [tab, setTab] = useState<"info" | "chart" | "codes" | "visits" | "wallet">("info");
-  const [kind, setKind] = useState("complaint");
-  const [body, setBody] = useState("");
-  const [busy, setBusy] = useState(true);
-
-  async function search(query = q) {
-    setBusy(true);
+  async function loadActivity() {
+    setActivityBusy(true);
     try {
-      const data = await rpc<PatientSum[]>("sh_admin_patients", { p_query: query });
-      setList(Array.isArray(data) ? data : []);
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Search failed");
-    } finally {
-      setBusy(false);
-    }
+      const rows = await rpc<ReceptionAudit[]>("sh_admin_reception_activity");
+      setAuditRows(Array.isArray(rows) ? rows : []);
+    } catch (error) { toast(error instanceof Error ? error.message : "Could not load reception activity"); }
+    finally { setActivityBusy(false); }
+  }
+
+  async function loadSchedule() {
+    setScheduleBusy(true);
+    try {
+      const row = await rpc<WorkSchedule>("sh_admin_work_schedule");
+      setSchedule({...row,start_time:row.start_time?.slice(0,5)||null,end_time:row.end_time?.slice(0,5)||null});
+    } catch (error) { toast(error instanceof Error ? error.message : "Could not load work schedule"); }
+    finally { setScheduleBusy(false); }
+  }
+
+  async function saveSchedule() {
+    if (!schedule) return;
+    setScheduleSaving(true);
+    try {
+      const row = await rpc<WorkSchedule>("sh_admin_save_work_schedule",{
+        p_enabled:schedule.enabled,p_timezone:schedule.timezone,p_start_time:schedule.start_time,
+        p_end_time:schedule.end_time,p_weekdays:schedule.weekdays,
+      });
+      setSchedule({...row,start_time:row.start_time?.slice(0,5)||null,end_time:row.end_time?.slice(0,5)||null});
+      toast("Staff work schedule saved");
+    } catch (error) { toast(error instanceof Error ? error.message : "Could not save work schedule"); }
+    finally { setScheduleSaving(false); }
   }
 
   useEffect(() => {
-    void search("");
+    if (tab==="activity") void loadActivity();
+    if (tab==="schedule" && superAdmin) void loadSchedule();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  },[tab,superAdmin]);
 
-  async function open(id: string) {
-    try {
-      setFolder(await rpc<PatientFolder>("sh_admin_patient", { p_id: id }));
-      setTab("info");
-      try {
-        const rows = await rpc<ChartNote[]>("sh_admin_records", { p_user: id });
-        setNotes(Array.isArray(rows) ? rows : []);
-      } catch {
-        setNotes([]);
-      }
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not open the folder");
-    }
-  }
-
-  async function saveNote(e: FormEvent) {
-    e.preventDefault();
-    if (!folder) return;
-    try {
-      await rpc("sh_admin_add_record", { p_user: folder.id, p_kind: kind, p_body: body });
-      setBody("");
-      const rows = await rpc<ChartNote[]>("sh_admin_records", { p_user: folder.id });
-      setNotes(Array.isArray(rows) ? rows : []);
-      toast("Saved on the chart");
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not save the note");
-    }
-  }
-
-  const tabs = [
-    { id: "info" as const, label: "Information" },
-    { id: "chart" as const, label: "Medical history" },
-    { id: "codes" as const, label: "Codes" },
-    { id: "visits" as const, label: "Visits" },
-    { id: "wallet" as const, label: "Wallet" },
+  const tabs:{id:ReceptionTab;label:string}[] = [
+    {id:"overview",label:"Overview"},{id:"care",label:"Care codes"},{id:"activity",label:"Activity"},
+    ...(superAdmin ? [{id:"schedule" as const,label:"Work schedule"}] : []),
   ];
 
   return (
-    <section className="grid gap-4">
-      <div>
-        <h1 className="text-3xl">Patients</h1>
-        <p className="mt-2 text-sm text-muted">
-          Search by name, email, phone, funding account, or Care Quota code. Open a folder, then use the tabs for the file, the chart, and the codes.
+    <section className="grid gap-6">
+      <header>
+        <h1 className="text-3xl">Reception desk</h1>
+        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted">
+          Verify member references before providing a service. One lookup field handles Care Quota codes, appointment cards, pharmacy orders, withdrawals and deposits. Every lookup and Care Quota redemption is recorded against the signed-in staff account.
         </p>
-      </div>
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void search();
-        }}
-      >
-        <input value={q} onChange={(e) => setQ(e.target.value)} className="flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 text-sm" placeholder="Search" />
-        <button type="submit" className="btn-press rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg">Search</button>
-      </form>
-      {busy ? <HeartbeatLoader label="Finding members" /> : null}
-      <ul>
-        {list.map((p) => (
-          <li key={p.id} className="border-b border-border">
-            <button type="button" className="flex w-full items-center justify-between gap-3 py-3 text-left" onClick={() => void open(p.id)}>
-              <span>
-                <span className="block font-semibold">{p.member}</span>
-                <span className="text-xs text-muted">{p.email || p.phone || "No contact yet"}</span>
-              </span>
-              <span className="text-xs text-muted">{p.tier} · {formatHealth(Number(p.balance))}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {folder ? (
-        <div className="grid gap-4 border-t border-border pt-4 text-sm">
-          <h2 className="text-2xl">{folder.member}</h2>
-          <div role="tablist" aria-label="Patient folder" className="flex gap-1 overflow-x-auto border-b border-border">
-            {tabs.map((item) => {
-              const on = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  onClick={() => setTab(item.id)}
-                  className={`relative min-h-10 shrink-0 px-3 text-sm font-semibold ${on ? "text-primary" : "text-muted"}`}
-                >
-                  {item.label}
-                  {on ? <span className="tab-mark" /> : null}
-                </button>
-              );
-            })}
-          </div>
-          {tab === "info" ? (
-            <div key="info" className="tab-in grid gap-1">
-              <p className="text-muted">{folder.email} · {folder.phone || "no phone"} · {folder.username || "no username"}</p>
-              <p>Plan {folder.tier || "none"} · quota left {folder.quota ?? "none"}% {folder.expires ? `· plan ends ${when(folder.expires)}` : ""}</p>
-              <p>{[folder.gender, folder.dob, folder.nationality, folder.state, folder.address].filter(Boolean).join(" · ") || "Profile still thin"}</p>
-              <p>Blood {folder.blood_group || "unknown"} · genotype {folder.genotype || "unknown"}</p>
-              <p>Next of kin {folder.kin || "not set"} {folder.kin_phone || ""}</p>
+      </header>
+
+      <nav className="flex flex-wrap gap-5 border-b border-border" aria-label="Reception sections">
+        {tabs.map((item) => <button key={item.id} type="button" onClick={() => setTab(item.id)} aria-current={tab===item.id?"page":undefined}
+          className={"border-b-2 px-1 pb-3 text-sm transition-colors " + (tab===item.id?"border-primary font-semibold text-fg":"border-transparent text-muted hover:text-fg")}>{item.label}</button>)}
+      </nav>
+
+      {tab==="overview" ? (
+        <div className="grid gap-7">
+          <section className="grid gap-3">
+            <div><h2 className="text-xl font-semibold">Find a member record</h2><p className="mt-1 text-sm text-muted">Type or scan the complete reference. Handheld scanners work in the same field.</p></div>
+            <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event)=>{event.preventDefault();void lookupReference(lookupCode);}}>
+              <input value={lookupCode} onChange={(event)=>setLookupCode(event.target.value.toUpperCase())}
+                placeholder="SH-…  SC-…  SHO-…  SHW-…  SHD-…" autoComplete="off"
+                className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-4 py-3 font-mono text-sm tracking-wide focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"/>
+              <button type="submit" disabled={lookupBusy} className="rounded-full bg-primary px-5 py-3 text-sm font-semibold text-primary-fg disabled:opacity-50">{lookupBusy?"Looking up…":"Find record"}</button>
+              <button type="button" onClick={()=>{setScanPanelOpen((open)=>!open);setScannerError(null);}} className="rounded-full border border-border px-5 py-3 text-sm font-semibold">{scanPanelOpen?"Close QR tools":"Scan / upload QR"}</button>
+            </form>
+            {scanPanelOpen ? <div className="grid gap-3 border-y border-border py-4 sm:grid-cols-2">
+              <div className="grid content-start gap-2"><h3 className="text-sm font-semibold">Use camera</h3><p className="text-xs text-muted">Allow camera access, then hold any supported Sure Health QR code in view.</p>
+                <button type="button" onClick={()=>setScannerOpen((open)=>!open)} className="w-fit rounded-full border border-border px-4 py-2 text-sm font-semibold">{scannerOpen?"Stop camera":"Open camera"}</button></div>
+              <div className="grid content-start gap-2"><h3 className="text-sm font-semibold">Upload QR image</h3><p className="text-xs text-muted">Choose a clear screenshot or photo containing one QR code.</p>
+                <label className="w-fit cursor-pointer rounded-full border border-border px-4 py-2 text-sm font-semibold">{imageScanBusy?"Reading image…":"Choose image"}
+                  <input type="file" accept="image/*" disabled={imageScanBusy} className="sr-only" onChange={(event)=>{const file=event.currentTarget.files?.[0];event.currentTarget.value="";if(file)void scanImage(file);}}/></label></div>
+              {scannerOpen ? <div className="grid gap-2 sm:col-span-2"><video ref={videoRef} muted playsInline autoPlay className="max-h-72 w-full rounded-lg bg-black object-cover" aria-label="Camera view for scanning Sure Health QR codes"/><p className="text-sm text-muted" role="status">{scannerStatus}</p></div>:null}
+              {scannerError ? <p className="text-sm text-danger sm:col-span-2" role="alert">{scannerError}</p>:null}
+            </div>:null}
+            <p className="text-xs text-muted">Supported references: SH- Care Quota · SC- appointment card · SHO- pharmacy order · SHW- withdrawal · SHD- deposit.</p>
+          </section>
+
+          {card ? <section className="grid gap-3 border-t border-border pt-5">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-mono text-sm font-semibold">{card.code}</p><h3 className="mt-1 text-lg font-semibold">{card.member}</h3><p className="text-xs text-muted">{card.email} {card.phone?"· "+card.phone:""}</p></div><StatusChip label={card.status} tone={statusTone(card.status)}/></div>
+            <dl className="grid gap-2 border-y border-border py-3 text-sm sm:grid-cols-2">
+              <div className="flex justify-between gap-3"><dt className="text-muted">Card type</dt><dd className="font-medium">{card.type}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Paid</dt><dd className="font-medium tabular-nums">{money(card.cost)}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Issued</dt><dd className="font-medium">{when(card.issued_at)}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Plan</dt><dd className="font-medium">{card.tier}</dd></div>
+            </dl>
+            <div className="flex flex-wrap gap-4">
+              <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("print","Appointment card "+card.code);printSlip("Appointment card",cardRows(card));}}>Print card record</button>
+              <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("download","Appointment card "+card.code);await downloadSlip("appointment-card-"+card.code+".pdf","Appointment card",cardRows(card));}}>Download card record</button>
             </div>
-          ) : null}
-          {tab === "chart" ? (
-            <div key="chart" className="tab-in grid gap-3">
-              <p className="text-muted">What the clinician writes while the person is under care. Members do not see this chart.</p>
-              <form className="grid gap-2" onSubmit={saveNote}>
-                <select value={kind} onChange={(e) => setKind(e.target.value)} className="rounded-xl border border-border bg-bg px-3 py-2 text-sm">
-                  {CHART_KINDS.map((item) => (
-                    <option key={item.id} value={item.id}>{item.label}</option>
-                  ))}
-                </select>
-                <textarea
-                  required
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  rows={4}
-                  placeholder="Sickness, medicine given, progress, or the next visit"
-                  className="rounded-xl border border-border bg-bg px-3 py-2 text-sm"
-                />
-                <button type="submit" className="btn-press w-fit text-sm font-semibold text-primary">Save on the chart</button>
-              </form>
-              {notes.length === 0 ? <p className="text-muted">No clinical notes yet.</p> : null}
-              {notes.map((note) => (
-                <p key={note.id}>
-                  <span className="font-semibold">{CHART_KINDS.find((k) => k.id === note.kind)?.label || note.kind}</span>
-                  <span className="text-muted"> · {when(note.at)} · {note.author || "Desk"}</span>
-                  <span className="mt-1 block whitespace-pre-wrap">{note.body}</span>
-                </p>
-              ))}
+          </section>:null}
+
+          {financialHit ? <section className="grid gap-3 border-t border-border pt-5 text-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div className="grid gap-1">
+              <p className="font-mono font-semibold">{financialHit.record_id||financialHit.record_type.toUpperCase()+"-"+financialHit.internal_id}</p><p className="font-semibold">{financialHit.member}</p>
+              <p className="text-xs text-muted">{financialHit.email} {financialHit.phone?"· "+financialHit.phone:""}</p><p className="text-xs text-muted">Funding account {financialHit.account_id||"—"}</p>
+            </div><p className={"text-sm uppercase "+recordStatusClass(financialHit.status)}>{financialHit.status==="successful"?"SUCCESSFUL":financialHit.status==="rejected"?"REJECTED":financialHit.status.toUpperCase()}</p></div>
+            <div className="grid gap-1 border-y border-border py-3"><p className="font-semibold tabular-nums">{money(Number(financialHit.amount))}</p>
+              <p className="text-xs text-muted">{financialHit.record_type==="withdrawal"?"Withdrawal":"Deposit"} · {when(financialHit.created_at)}</p>
+              {financialHit.bank_name?<p>Bank: {financialHit.bank_name}</p>:null}{financialHit.bank_account_name?<p>Account name: {financialHit.bank_account_name}</p>:null}
+              {financialHit.bank_account?<p>Bank account: {financialHit.bank_account}</p>:null}{financialHit.transaction_id?<p>Wallet transaction ID: {financialHit.transaction_id}</p>:null}
+              {financialHit.handled_at?<p>Handled: {when(financialHit.handled_at)} · {financialHit.handled_by||"System"}</p>:null}
+              {financialHit.detail?<p className="whitespace-pre-wrap text-muted">{financialHit.detail}</p>:null}
+              {financialHit.note&&financialHit.note!==financialHit.detail?<p className="text-muted">Note: {financialHit.note}</p>:null}</div>
+            <div className="flex flex-wrap gap-4 border-t border-border pt-3">
+              <button type="button" className="font-semibold text-primary" onClick={async()=>{await audit("print",financialHit.record_type+" "+financialHit.record_id);const qr=await QRCode.toDataURL(financialHit.record_id||String(financialHit.internal_id),{width:512,margin:4,errorCorrectionLevel:"H"});if(!printFinancialRecord(financialHit,qr))toast("Allow pop-ups to print this record.");}}>Print record</button>
+              <button type="button" className="font-semibold text-primary" onClick={async()=>{try{await audit("download",financialHit.record_type+" "+financialHit.record_id);const qr=await QRCode.toDataURL(financialHit.record_id||String(financialHit.internal_id),{width:512,margin:4,errorCorrectionLevel:"H"});await downloadFinancialRecord(financialHit,financialHit.record_type+"-"+(financialHit.record_id||financialHit.internal_id)+".pdf",qr);}catch(error){toast(error instanceof Error?error.message:"Could not create PDF");}}}>Download record</button>
             </div>
-          ) : null}
-          {tab === "codes" ? (
-            <div key="codes" className="tab-in grid gap-1">
-              {(folder.codes || []).length === 0 ? <p className="text-muted">No codes.</p> : null}
-              {(folder.codes || []).map((c) => (
-                <p key={c.code}>{c.code} · {c.remaining}/{c.allocated}% · {c.status} · {when(c.issued_at)}</p>
-              ))}
-            </div>
-          ) : null}
-          {tab === "visits" ? (
-            <div key="visits" className="tab-in grid gap-1">
-              {(folder.visits || []).length === 0 ? <p className="text-muted">No visits.</p> : null}
-              {(folder.visits || []).map((v, i) => (
-                <p key={`${v.when}-${i}`}>{v.kind} · {when(v.when)} · {v.minutes} min · {v.status} · {v.notes || ""}</p>
-              ))}
-            </div>
-          ) : null}
-          {tab === "wallet" ? (
-            <div key="wallet" className="tab-in grid gap-1">
-              <p>Wallet {money(folder.balance)} · account {folder.account_number}</p>
-              <p>Bank {folder.bank_name || "not set"} · {folder.bank_account_name || ""} · {folder.bank_account || ""}</p>
-              {(folder.tx || []).map((t, i) => (
-                <p key={`${t.at}-${i}`} className="text-muted">{when(t.at)} · {t.kind} · {t.amount} · {t.note}</p>
-              ))}
-            </div>
-          ) : null}
+          </section>:null}
+
+          {orderHit ? <section className="grid gap-3 border-t border-border pt-5 text-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-mono text-sm font-semibold">{orderHit.order_number}</p><p className="mt-1 font-semibold">{orderHit.member}</p><p className="text-xs text-muted">{orderHit.email} {orderHit.phone?"· "+orderHit.phone:""}</p></div><StatusChip label={orderHit.member_status} tone={statusTone(orderHit.member_status)}/></div>
+            <div className="grid gap-2">{orderHit.items.map((item,index)=><div key={item.sku||item.name+"-"+index} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-border pb-2 last:border-0"><div><p className="font-medium">{item.name} × {item.quantity}</p><p className="text-xs text-muted">{item.sku||"No SKU"} · {money(Number(item.unit_price))} each</p></div><p className="font-semibold tabular-nums">{money(Number(item.line_total))}</p></div>)}</div>
+            <div className="grid gap-1 border-y border-border py-3"><p className="font-semibold">Total · {money(Number(orderHit.amount))}</p><p className="text-muted">{orderHit.fulfill==="pickup"?"Pickup at the dispensary":"Delivery"}</p>
+              {orderHit.ship_phone?<p className="text-muted">Courier phone: {orderHit.ship_phone}</p>:null}{orderHit.ship_address?<p className="text-muted">{orderHit.ship_address}</p>:null}
+              {orderHit.ship_landmark?<p className="text-muted">{orderHit.ship_landmark}</p>:null}{orderHit.ship_state?<p className="text-muted">{orderHit.ship_state}</p>:null}
+              {orderHit.carrier?<p className="text-muted">Courier: {orderHit.carrier}</p>:null}{orderHit.tracking_ref?<p className="text-muted">Waybill: {orderHit.tracking_ref}</p>:null}
+              {orderHit.note?<p className="text-muted">Note: {orderHit.note}</p>:null}<p className="text-xs text-muted">Placed {when(orderHit.created_at)} · {orderHit.tier} member</p></div>
+            <PharmacyOrderReceiptActions order={{orderNumber:orderHit.order_number,transactionId:orderHit.transaction_id,createdAt:orderHit.created_at,totalHealth:Number(orderHit.amount),fulfilment:orderHit.fulfill,status:orderHit.member_status,memberName:orderHit.member,memberEmail:orderHit.email,memberPhone:orderHit.phone,memberTier:orderHit.tier,deliveryPhone:orderHit.ship_phone,deliveryAddress:orderHit.ship_address,deliveryState:orderHit.ship_state,deliveryLandmark:orderHit.ship_landmark,courier:orderHit.carrier,trackingReference:orderHit.tracking_ref,note:orderHit.note,items:orderHit.items.map((item)=>({sku:item.sku,name:item.name,quantity:Number(item.quantity),unitPriceHealth:Number(item.unit_price),lineTotalHealth:Number(item.line_total)}))}}/>
+          </section>:null}
+
+          <section className="grid gap-3 border-t border-border pt-5"><h2 className="text-lg font-semibold">What this desk can verify</h2>
+            <dl className="grid gap-3 text-sm sm:grid-cols-2">
+              <div><dt className="font-mono font-semibold">SH-</dt><dd className="text-muted">Care Quota: member, plan, allocation, remaining balance and recorded uses.</dd></div>
+              <div><dt className="font-mono font-semibold">SC-</dt><dd className="text-muted">Appointment card: member, card type, payment and issue status.</dd></div>
+              <div><dt className="font-mono font-semibold">SHO-</dt><dd className="text-muted">Pharmacy order: items, quantities, payment, fulfilment and delivery details.</dd></div>
+              <div><dt className="font-mono font-semibold">SHW-</dt><dd className="text-muted">Withdrawal: amount, bank destination, handling timeline and payment status.</dd></div>
+              <div><dt className="font-mono font-semibold">SHD-</dt><dd className="text-muted">Deposit or test credit: amount, member and transaction status.</dd></div>
+            </dl>
+          </section>
+          <section className="grid gap-2 border-t border-border pt-5"><h2 className="text-lg font-semibold">Reception safeguards</h2>
+            <ul className="grid list-disc gap-2 pl-5 text-sm leading-relaxed text-muted">
+              <li>Match the displayed member name and at least one additional detail before proceeding. A matching code alone is not proof of identity.</li>
+              <li>Never redeem Care Quota before the consultation or covered service has actually been provided. Record only the percentage genuinely used and describe what it covered.</li>
+              <li>Never guess a code, reuse a completed code or record a service on another person’s behalf.</li>
+              <li>Do not promise a withdrawal is paid or a deposit is cleared unless the displayed status confirms it.</li>
+              <li>Every lookup, scan, print/download action and Care Quota redemption is recorded against your staff account.</li>
+              <li>If details do not match, stop. Do not redeem or release anything; refer the case to the supervisor.</li>
+            </ul>
+          </section>
         </div>
-      ) : null}
+      ):null}
+
+      {tab==="care" ? <section className="grid gap-4">
+        <div><h2 className="text-xl font-semibold">Care Quota verification</h2><p className="mt-1 text-sm text-muted">Look up a code from Overview. Confirm the member and service before recording a use.</p></div>
+        {!hit?<p className="border-y border-border py-5 text-sm text-muted">No Care Quota code selected. Return to Overview and enter or scan an SH- code.</p>:<>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4"><div><p className="font-mono text-sm font-semibold">{hit.code}</p><h3 className="mt-1 text-xl font-semibold">{hit.member}</h3><p className="text-sm text-muted">{hit.email} {hit.phone?"· "+hit.phone:""}</p></div><p className={hit.status==="active"?"font-bold text-ok":"font-bold text-danger"}>{hit.status==="active"?"ACTIVE":hit.status.toUpperCase()}</p></div>
+          <dl className="grid gap-3 border-b border-border pb-4 text-sm sm:grid-cols-2">
+            <div><dt className="text-muted">Plan</dt><dd className="font-semibold">{hit.tier}</dd></div><div><dt className="text-muted">Plan quota left</dt><dd className="font-semibold">{hit.plan_quota==null?"None":hit.plan_quota+"%"}</dd></div>
+            <div><dt className="text-muted">Allocated to this code</dt><dd className="font-semibold tabular-nums">{hit.allocated}%</dd></div><div><dt className="text-muted">Remaining on this code</dt><dd className="font-semibold tabular-nums">{hit.remaining}%</dd></div>
+            <div><dt className="text-muted">Member funding account</dt><dd className="font-mono">{hit.account_number||"Not available"}</dd></div><div><dt className="text-muted">Issued</dt><dd>{when(hit.issued_at)}</dd></div>
+          </dl>
+          <div className="flex flex-wrap gap-4">
+            <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("print","Care Quota "+hit.code);printSlip("Care Quota information",infoRows(hit));}}>Print information</button>
+            <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("download","Care Quota "+hit.code);await downloadSlip("care-quota-"+hit.code+".pdf","Care Quota information",infoRows(hit));}}>Download information</button>
+            <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("print","Care Quota history "+hit.code);printSlip("Care Quota usage history",infoRows(hit).slice(0,6),uses.length?{head:["When","Used","Covered","Staff"],body:uses.map((row)=>[when(row.at),row.percent+"%",row.note||"-",row.staff||"-"])}:undefined);}}>Print usage history</button>
+            <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("download","Care Quota history "+hit.code);await downloadSlip("care-usage-"+hit.code+".pdf","Care Quota usage history",infoRows(hit).slice(0,6),uses.length?{head:["When","Used","Covered","Staff"],body:uses.map((row)=>[when(row.at),row.percent+"%",row.note||"-",row.staff||"-"])}:undefined);}}>Download usage history</button>
+          </div>
+          <section className="grid gap-2 border-t border-border pt-4"><h3 className="font-semibold">Recorded use history</h3>
+            {uses.length===0?<p className="text-sm text-muted">No use has been recorded.</p>:null}
+            {uses.map((row,index)=><p key={row.at+"-"+index} className="text-sm text-muted">{when(row.at)} · {row.percent}% · {row.note||"No service note"} · {row.staff||"Staff"}</p>)}
+          </section>
+          <form className="grid max-w-xl gap-3 border-t border-border pt-4" onSubmit={(event)=>void redeem(event)}>
+            <div><h3 className="font-semibold">Record a Care Quota use</h3><p className="mt-1 text-xs text-muted">Only record the actual amount used after the covered service has been delivered.</p></div>
+            <label className="grid gap-1 text-sm">Percentage used<input value={used} onChange={(event)=>setUsed(event.target.value)} inputMode="decimal" type="number" min="0.01" max={hit.remaining} step="0.01" className="rounded-xl border border-border bg-bg px-3 py-2.5" required/></label>
+            <label className="grid gap-1 text-sm">Service / what it covered<input value={note} onChange={(event)=>setNote(event.target.value)} maxLength={240} className="rounded-xl border border-border bg-bg px-3 py-2.5" placeholder="Describe the consultation or service" required/></label>
+            <button type="submit" disabled={hit.status!=="active"||hit.remaining<=0} className="w-fit rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-fg disabled:opacity-50">Record actual use</button>
+          </form>
+        </>}
+      </section>:null}
+
+      {tab==="activity" ? <section className="grid gap-4">
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-xl font-semibold">Your reception activity</h2><p className="mt-1 text-sm text-muted">Staff-attributed history of lookups, scans, print/download actions and Care Quota redemptions.</p></div>
+          <button type="button" onClick={()=>void loadActivity()} disabled={activityBusy} className="rounded-full border border-border px-4 py-2 text-sm font-semibold">{activityBusy?"Refreshing…":"Refresh activity"}</button></div>
+        {activityBusy?<HeartbeatLoader label="Loading your activity"/>:null}
+        {!activityBusy&&auditRows.length===0?<p className="border-y border-border py-5 text-sm text-muted">No reception actions have been recorded for this account yet.</p>:null}
+        <div className="divide-y divide-border">{auditRows.map((row,index)=><article key={row.at+"-"+index} className="grid gap-1 py-3 sm:grid-cols-[180px_minmax(0,1fr)]"><time className="text-xs text-muted">{when(row.at)}</time><div><p className="text-sm font-semibold">{row.action.replace(/^reception_/,"").replace(/_/g," ")}</p><p className="break-words text-sm text-muted">{row.details}</p></div></article>)}</div>
+      </section>:null}
+
+      {tab==="schedule"&&superAdmin ? <section className="grid max-w-2xl gap-5">
+        <div><h2 className="text-xl font-semibold">Staff work schedule</h2><p className="mt-1 text-sm text-muted">Set when non-super-admin staff can access the desk. Super admin access remains available outside this window.</p></div>
+        {scheduleBusy||!schedule?<HeartbeatLoader label="Loading work schedule"/>:<>
+          <div className="flex items-start justify-between gap-4 border-y border-border py-4"><div><p className="font-semibold">Automatic access window</p><p className="mt-1 text-xs text-muted">When enabled, staff are signed out at closing and cannot unlock the desk until the next scheduled opening.</p></div>
+            <label className="flex shrink-0 items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={schedule.enabled} onChange={(event)=>setSchedule({...schedule,enabled:event.target.checked})}/>Enabled</label></div>
+          <label className="grid gap-1 text-sm">Time zone<select value={schedule.timezone} onChange={(event)=>setSchedule({...schedule,timezone:event.target.value})} className="rounded-xl border border-border bg-bg px-3 py-2.5"><option value="Africa/Lagos">Africa/Lagos · Nigeria</option><option value="Europe/Amsterdam">Europe/Amsterdam</option><option value="UTC">UTC</option></select></label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm">Staff check-in opens<input type="time" value={schedule.start_time||"08:00"} onChange={(event)=>setSchedule({...schedule,start_time:event.target.value})} className="rounded-xl border border-border bg-bg px-3 py-2.5"/></label>
+            <label className="grid gap-1 text-sm">Staff check-out / desk closes<input type="time" value={schedule.end_time||"17:00"} onChange={(event)=>setSchedule({...schedule,end_time:event.target.value})} className="rounded-xl border border-border bg-bg px-3 py-2.5"/></label>
+          </div>
+          <fieldset className="grid gap-3"><legend className="text-sm font-semibold">Working days</legend><div className="flex flex-wrap gap-x-5 gap-y-3">
+            {["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((day,index)=><label key={day} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={schedule.weekdays.includes(index+1)} onChange={(event)=>setSchedule({...schedule,weekdays:event.target.checked?[...schedule.weekdays,index+1].sort() as number[]:schedule.weekdays.filter((value)=>value!==index+1)})}/>{day}</label>)}
+          </div></fieldset>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4"><p className="text-xs text-muted">Current access: <strong className={schedule.open?"text-ok":"text-danger"}>{schedule.enabled?(schedule.open?"OPEN":"CLOSED"):"UNRESTRICTED"}</strong></p>
+            <button type="button" disabled={scheduleSaving} onClick={()=>void saveSchedule()} className="rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-fg disabled:opacity-50">{scheduleSaving?"Saving…":"Save work schedule"}</button></div>
+          <p className="text-xs leading-relaxed text-muted">The schedule is enforced by database permission checks, not just by hiding the page. A staff session is checked periodically and sensitive actions are rejected outside working hours. Keep the schedule disabled until ready to enforce the configured hours.</p>
+        </>}
+      </section>:null}
     </section>
   );
 }
