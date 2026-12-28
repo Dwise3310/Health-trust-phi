@@ -326,6 +326,9 @@ begin
   if trusted_price is null then
     raise exception 'Invalid visit type or duration';
   end if;
+  if p_cost is distinct from trusted_price then
+    raise exception 'The visit price has changed. Refresh the booking page and try again.';
+  end if;
   if p_when is null or p_when <= now() then
     raise exception 'Choose a future appointment time';
   end if;
