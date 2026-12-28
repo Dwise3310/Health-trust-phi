@@ -2173,10 +2173,10 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
         {(data?.invites || []).filter((item) => !item.accepted).length === 0 ? <p className="text-sm text-muted">No pending invitations.</p> : null}
         {(data?.invites || []).filter((item) => !item.accepted).map((inviteRow) => (
           <div key={inviteRow.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-2 text-sm">
-            <button type="button" className="text-left" onClick={() => void openPerson(inviteRow.email)}>
-              <span className="font-semibold">{inviteRow.email}</span>
-              <span className="block text-xs text-muted">{inviteRow.role_name} · created {when(inviteRow.created_at)}</span>
-            </button>
+            <div className="min-w-0">
+              <span className="block break-all font-semibold">{inviteRow.email}</span>
+              <span className="block text-xs text-muted">{inviteRow.role_name} · awaiting first sign-in · created {when(inviteRow.created_at)}</span>
+            </div>
             {superAdmin ? <button type="button" className="text-sm font-semibold text-danger" onClick={() => void cancelInvite(inviteRow.id)}>Cancel invitation</button> : null}
           </div>
         ))}
@@ -2199,7 +2199,7 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
             </div>
           ) : null}
 
-          {superAdmin ? (
+          {superAdmin && selectedStaff ? (
             <form className="grid max-w-lg gap-2" onSubmit={(event) => void saveAccess(event)}>
               <label className="grid gap-1 text-xs text-muted">
                 Assign or change role
@@ -2212,7 +2212,7 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
             </form>
           ) : null}
 
-          {superAdmin ? (
+          {superAdmin && selectedStaff ? (
             <form className="grid max-w-lg gap-2 border-t border-border pt-4" onSubmit={(event) => void rotateAccessCode(event)}>
               <div>
                 <h3 className="font-semibold">Rotate temporary access code</h3>
