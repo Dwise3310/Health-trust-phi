@@ -233,9 +233,14 @@ begin
   end if;
 
   select full_name into nm from public.profiles where id=auth.uid();
-  insert into public.profiles(id,full_name)
-  values(auth.uid(),coalesce(nm,split_part(em,'@',1)))
+  insert into public.profiles(id,full_name,phone,referral_code,role)
+  values(auth.uid(),coalesce(nm,split_part(em,'@',1)),'',public.sh_referral_code(),'staff')
   on conflict(id) do nothing;
+
+  if not exists(select 1 from public.wallets where user_id=auth.uid()) then
+    insert into public.wallets(user_id,account_number)
+    values(auth.uid(),public.sh_account_number());
+  end if;
 
   insert into public.staff_assignments(user_id,role_id,active)
   values(auth.uid(),invite.role_id,true)
