@@ -152,6 +152,7 @@ export default function ProfilePage() {
       .update({
         full_name: form.full_name,
         username: username || null,
+        username_locked: lockedUser || Boolean(username),
         phone: form.phone,
         avatar_url: form.avatar_url,
         date_of_birth: form.date_of_birth || null,

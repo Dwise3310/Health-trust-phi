@@ -81,13 +81,33 @@ export default function ReferralDashPage() {
         })));
       }
 
-      const { data: referralMembers, error: referralMembersError } =
-        await supabase.rpc("sh_referral_members");
-      if (referralMembersError) {
-        toast(referralMembersError.message);
-      } else if (alive) {
-        setPeople((referralMembers || []) as Person[]);
+      const { data: refs } = await supabase
+        .from("referrals")
+        .select("referred_id, created_at")
+        .eq("referrer_id", uid)
+        .order("created_at", { ascending: false });
+      const list = refs || [];
+      const out: Person[] = [];
+      for (const r of list) {
+        const { data: p } = await supabase
+          .from("profiles")
+          .select("full_name, username")
+          .eq("id", r.referred_id)
+          .maybeSingle();
+        const { data: s } = await supabase
+          .from("subscriptions")
+          .select("tier")
+          .eq("user_id", r.referred_id)
+          .eq("active", true)
+          .maybeSingle();
+        out.push({
+          referred_id: r.referred_id,
+          created_at: r.created_at,
+          name: p?.full_name || p?.username || "Member",
+          plan: s?.tier ? `Sure Health ${s.tier}` : "No plan yet",
+        });
       }
+      if (alive) setPeople(out);
     });
     return () => {
       alive = false;
