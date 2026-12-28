@@ -2,7 +2,6 @@
 -- Least-privilege access for members, public visitors and staff.
 -- Existing records are preserved. Sensitive writes remain in validated RPCs.
 
-begin;
 
 -- ---------------------------------------------------------------------------
 -- 1. Stop broad privileges from being granted to future objects.
@@ -819,5 +818,3 @@ end;
 $block$;
 
 alter function public.sh_referral_members() set search_path = '';
-
-commit;
