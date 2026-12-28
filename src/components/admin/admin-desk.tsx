@@ -1348,6 +1348,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
   const [used,setUsed] = useState("5");
   const [note,setNote] = useState("");
   const [card,setCard] = useState<CardHit|null>(null);
+  const [visitHit,setVisitHit] = useState<VisitSearchRow|null>(null);
   const [orderHit,setOrderHit] = useState<PharmacyOrderHit|null>(null);
   const [financialHit,setFinancialHit] = useState<FinancialRecord|null>(null);
   const [auditRows,setAuditRows] = useState<ReceptionAudit[]>([]);
@@ -1378,7 +1379,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
     if (!input) { toast("Enter or scan a supported Sure Health reference."); return; }
     setLookupCode(input);
     setLookupBusy(true);
-    setHit(null); setCard(null); setOrderHit(null); setFinancialHit(null);
+    setHit(null); setCard(null); setVisitHit(null); setOrderHit(null); setFinancialHit(null);
     try {
       if (scanned) await audit("qr_scan",input);
       if (input.startsWith("SH-")) {
@@ -1386,6 +1387,9 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
         setHit(result); await loadUses(result.code || input); setTab("care");
       } else if (input.startsWith("SC-")) {
         setCard(await rpc<CardHit>("sh_admin_lookup_card",{p_code:input})); setTab("overview");
+      } else if (input.startsWith("SHV-")) {
+        setVisitHit(await rpc<VisitSearchRow>("sh_admin_visit_lookup",{p_reference:input}));
+        setTab("overview");
       } else if (input.startsWith("SHW-")) {
         setFinancialHit(await rpc<FinancialRecord>("sh_admin_lookup_withdrawal",{p_withdrawal_id:input}));
         await audit("lookup","Withdrawal " + input); setTab("overview");
@@ -1400,7 +1404,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
       }
       setScanPanelOpen(false); setScannerOpen(false);
     } catch (error) {
-      setHit(null); setUses([]); setCard(null); setOrderHit(null); setFinancialHit(null);
+      setHit(null); setUses([]); setCard(null); setVisitHit(null); setOrderHit(null); setFinancialHit(null);
       toast(error instanceof Error ? error.message : "No matching record was found");
     } finally { setLookupBusy(false); }
   },[toast]);
@@ -1521,7 +1525,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
             <div><h2 className="text-xl font-semibold">Find a member record</h2><p className="mt-1 text-sm text-muted">Type or scan the complete reference. Handheld scanners work in the same field.</p></div>
             <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event)=>{event.preventDefault();void lookupReference(lookupCode);}}>
               <input value={lookupCode} onChange={(event)=>setLookupCode(event.target.value.toUpperCase())}
-                placeholder="SH-…  SC-…  SHO-…  SHW-…  SHD-…" autoComplete="off"
+                placeholder="SH-…  SC-…  SHV-…  SHO-…  SHW-…  SHD-…" autoComplete="off"
                 className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-4 py-3 font-mono text-sm tracking-wide focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"/>
               <button type="submit" disabled={lookupBusy} className="rounded-full bg-primary px-5 py-3 text-sm font-semibold text-primary-fg disabled:opacity-50">{lookupBusy?"Looking up…":"Find record"}</button>
               <button type="button" onClick={()=>{setScanPanelOpen((open)=>!open);setScannerError(null);}} className="rounded-full border border-border px-5 py-3 text-sm font-semibold">{scanPanelOpen?"Close QR tools":"Scan / upload QR"}</button>
@@ -1535,7 +1539,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
               {scannerOpen ? <div className="grid gap-2 sm:col-span-2"><video ref={videoRef} muted playsInline autoPlay className="max-h-72 w-full rounded-lg bg-black object-cover" aria-label="Camera view for scanning Sure Health QR codes"/><p className="text-sm text-muted" role="status">{scannerStatus}</p></div>:null}
               {scannerError ? <p className="text-sm text-danger sm:col-span-2" role="alert">{scannerError}</p>:null}
             </div>:null}
-            <p className="text-xs text-muted">Supported references: SH- Care Quota · SC- appointment card · SHO- pharmacy order · SHW- withdrawal · SHD- deposit.</p>
+            <p className="text-xs text-muted">Supported references: SH- Care Quota · SC- appointment card · SHV- visit · SHO- pharmacy order · SHW- withdrawal · SHD- deposit.</p>
           </section>
 
           {card ? <section className="grid gap-3 border-t border-border pt-5">
@@ -1549,6 +1553,27 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
             <div className="flex flex-wrap gap-4">
               <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("print","Appointment card "+card.code);printSlip("Appointment card",cardRows(card));}}>Print card record</button>
               <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("download","Appointment card "+card.code);await downloadSlip("appointment-card-"+card.code+".pdf","Appointment card",cardRows(card));}}>Download card record</button>
+            </div>
+          </section>:null}
+
+          {visitHit ? <section className="grid gap-3 border-t border-border pt-5 text-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div><p className="font-mono font-semibold">{visitHit.visit_id || visitHit.public_reference || "Visit record"}</p><h3 className="mt-1 text-lg font-semibold">{visitHit.member}</h3><p className="text-xs text-muted">{visitHit.email} {visitHit.phone ? "· " + visitHit.phone : ""}</p></div>
+              <StatusChip label={visitHit.status} tone={statusTone(visitHit.status)} />
+            </div>
+            <dl className="grid gap-2 border-y border-border py-3 text-sm sm:grid-cols-2">
+              <div className="flex justify-between gap-3"><dt className="text-muted">Visit type</dt><dd className="font-medium">{visitHit.kind}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Scheduled</dt><dd className="text-right font-medium">{when(visitHit.scheduled_at)}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Duration</dt><dd className="font-medium">{visitHit.duration_min} minutes</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Cost</dt><dd className="font-medium tabular-nums">{money(Number(visitHit.health_cost))}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Plan</dt><dd className="font-medium">{visitHit.tier}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Handled</dt><dd className="font-medium">{visitHit.handled_at ? when(visitHit.handled_at) : "Not handled"}</dd></div>
+            </dl>
+            {visitHit.notes ? <p className="text-sm text-muted">Member note: {visitHit.notes}</p> : null}
+            {visitHit.detail ? <p className="text-sm text-muted">Desk note: {visitHit.detail}</p> : null}
+            <div className="flex flex-wrap gap-4">
+              <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("print","Visit "+(visitHit.visit_id || visitHit.public_reference));printSlip("Visit record",[{label:"Visit ID",value:visitHit.visit_id || visitHit.public_reference || "—"},{label:"Member",value:visitHit.member},{label:"Email",value:visitHit.email},{label:"Phone",value:visitHit.phone},{label:"Visit type",value:visitHit.kind},{label:"Status",value:visitHit.status},{label:"Scheduled",value:when(visitHit.scheduled_at)},{label:"Duration",value:visitHit.duration_min+" minutes"},{label:"Cost",value:money(Number(visitHit.health_cost))},{label:"Member note",value:visitHit.notes || "—"},{label:"Desk note",value:visitHit.detail || "—"}]);}}>Print visit record</button>
+              <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("download","Visit "+(visitHit.visit_id || visitHit.public_reference));await downloadSlip("visit-"+(visitHit.visit_id || visitHit.appointment_id)+".pdf","Visit record",[{label:"Visit ID",value:visitHit.visit_id || visitHit.public_reference || "—"},{label:"Member",value:visitHit.member},{label:"Email",value:visitHit.email},{label:"Phone",value:visitHit.phone},{label:"Visit type",value:visitHit.kind},{label:"Status",value:visitHit.status},{label:"Scheduled",value:when(visitHit.scheduled_at)},{label:"Duration",value:visitHit.duration_min+" minutes"},{label:"Cost",value:money(Number(visitHit.health_cost))},{label:"Member note",value:visitHit.notes || "—"},{label:"Desk note",value:visitHit.detail || "—"}]);}}>Download visit record</button>
             </div>
           </section>:null}
 
@@ -1585,6 +1610,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
             <dl className="grid gap-3 text-sm sm:grid-cols-2">
               <div><dt className="font-mono font-semibold">SH-</dt><dd className="text-muted">Care Quota: member, plan, allocation, remaining balance and recorded uses.</dd></div>
               <div><dt className="font-mono font-semibold">SC-</dt><dd className="text-muted">Appointment card: member, card type, payment and issue status.</dd></div>
+              <div><dt className="font-mono font-semibold">SHV-</dt><dd className="text-muted">Visit record: member, visit type, schedule, status and recorded desk notes.</dd></div>
               <div><dt className="font-mono font-semibold">SHO-</dt><dd className="text-muted">Pharmacy order: items, quantities, payment, fulfilment and delivery details.</dd></div>
               <div><dt className="font-mono font-semibold">SHW-</dt><dd className="text-muted">Withdrawal: amount, bank destination, handling timeline and payment status.</dd></div>
               <div><dt className="font-mono font-semibold">SHD-</dt><dd className="text-muted">Deposit or test credit: amount, member and transaction status.</dd></div>
