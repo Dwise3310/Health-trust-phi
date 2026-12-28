@@ -202,13 +202,20 @@ export function AdminApp() {
     const timer = window.setInterval(async () => {
       try {
         const next = await rpc<AdminStatus>("sh_admin_status");
-        if (next.schedule_open === false) {
+        if (!next.allowed) {
+          await rpc("sh_admin_lock").catch(() => undefined);
+          await createClient()?.auth.signOut();
+          setStatus(next);
+          setPhase("blocked");
+        } else if (next.schedule_open === false && !next.super) {
           await createClient()?.auth.signOut();
           setStatus(next);
           setPhase("closed");
+        } else if (!next.verified || next.must_change_password || !next.totp_enabled) {
+          await applyStatus(next);
         }
       } catch {
-        // The database enforces schedule restrictions even if the browser is offline.
+        // The database enforces schedule and permission restrictions even if the browser is offline.
       }
     }, 15_000);
     return () => window.clearInterval(timer);
