@@ -540,3 +540,57 @@ revoke all on function public.sh_admin_audit_reception(text,text) from public,an
 grant execute on function public.sh_admin_audit_reception(text,text) to authenticated;
 revoke all on function public.sh_admin_reception_activity() from public,anon,authenticated;
 grant execute on function public.sh_admin_reception_activity() to authenticated;
+
+-- Existing staff role changes remain distinct from creating a new invitation.
+create or replace function public.sh_admin_set_staff_role(p_email text,p_role_id bigint)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  target uuid;
+  em text := lower(trim(p_email));
+begin
+  if not public.sh_admin_is_super() or not public.sh_admin_verified() then
+    raise exception 'Only the verified super admin can change staff roles';
+  end if;
+  if not exists(select 1 from public.roles where id=p_role_id) then
+    raise exception 'Choose a valid role';
+  end if;
+  select u.id into target
+  from auth.users u
+  join public.staff_assignments s on s.user_id=u.id
+  where lower(u.email)=em and s.active;
+  if target is null then raise exception 'Active staff account not found'; end if;
+  if exists(select 1 from public.admin_allowlist a join auth.users u on lower(u.email)=lower(a.email) where u.id=target and a.is_super) then
+    raise exception 'The super admin role cannot be changed here';
+  end if;
+  update public.staff_assignments set role_id=p_role_id where user_id=target;
+  perform public.sh_admin_audit('staff_role_changed',em || ' · role ' || p_role_id);
+end;
+$function$;
+
+create or replace function public.sh_admin_finish_password_change()
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  if auth.uid() is null or not public.sh_admin_is_allowed() then
+    raise exception 'Staff access is not active';
+  end if;
+  if not public.sh_admin_is_super() and not public.sh_admin_schedule_open() then
+    raise exception 'The staff desk is outside its scheduled working hours';
+  end if;
+  update public.staff_security
+  set must_change_password=false,verified_until=null
+  where user_id=auth.uid() and must_change_password=true;
+  if not found then raise exception 'No temporary password change is pending'; end if;
+  perform public.sh_admin_audit('staff_password_changed','Temporary access code replaced');
+end;
+$function$;
+
+revoke all on function public.sh_admin_set_staff_role(text,bigint) from public,anon,authenticated;
+grant execute on function public.sh_admin_set_staff_role(text,bigint) to authenticated;
