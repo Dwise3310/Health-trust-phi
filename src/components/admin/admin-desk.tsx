@@ -1839,9 +1839,9 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
   return (
     <section className="grid gap-6">
       <header>
-        <h1 className="text-3xl">Roles and staff access</h1>
+        <h1 className="text-3xl">Staff access &amp; permissions</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted">
-          Create roles and assign permissions. New staff are invited by email, create their own password and verify their email, then sign in at /admin to enrol their authenticator. Passwords are never shared or displayed by the super admin.
+          Create permission roles, invite staff with a one-time access code, and manage active accounts. Staff access is enforced by the database and recorded in the audit history.
         </p>
       </header>
 
@@ -1928,26 +1928,6 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
             <li>They replace the temporary code with a private password, enrol an authenticator once, and then enter the desk.</li>
             <li>The assigned role controls which sections are unlocked. Other sections remain visible but locked.</li>
           </ol>
-        </section>
-      ) : null}
-
-      <section className="grid gap-3 border-t border-border pt-5">
-          <h2 className="text-lg font-semibold">Invite staff</h2>
-          <form className="grid max-w-lg gap-2" onSubmit={(event) => void invite(event)}>
-            <input type="email" required value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="Staff email address" className="rounded-xl border border-border bg-bg px-3 py-2 text-sm" />
-            <select required value={inviteRole} onChange={(event) => setInviteRole(event.target.value ? Number(event.target.value) : "")} className="rounded-xl border border-border bg-bg px-3 py-2 text-sm">
-              <option value="">Choose role</option>
-              {(data?.roles || []).map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-            </select>
-            <button type="submit" disabled={!inviteEmail.includes("@") || inviteRole === ""} className="w-fit rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg disabled:opacity-50">Create invitation</button>
-          </form>
-          <ol className="grid list-decimal gap-1 pl-5 text-xs leading-relaxed text-muted">
-            <li>Give the staff member the same email address used for this invitation.</li>
-            <li>They open <a href="/login?next=%2Fadmin" className="font-semibold text-primary underline">staff account signup</a>, verify that email and create their own password.</li>
-            <li>They then open <a href="/admin" className="font-semibold text-primary underline">the staff desk</a> and enrol their own authenticator app.</li>
-            <li>The invitation is claimed against their signed-in email. Their permissions come from the assigned role.</li>
-          </ol>
-          <p className="text-xs text-muted">The platform records invitations but does not automatically email them yet. Send the instructions to the staff member using the hospital’s approved channel.</p>
         </section>
       ) : null}
 
