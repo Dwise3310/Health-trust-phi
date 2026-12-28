@@ -3,6 +3,7 @@ import {
   COVERED_UNDER_QUOTA,
   HOSPITAL,
   NOT_COVERED_UNDER_QUOTA,
+  TIERS,
 } from "@/lib/constants";
 
 export const metadata = { title: "How it works" };
@@ -33,10 +34,22 @@ export default function HowItWorksPage() {
             you (or a code holder) present.
           </p>
           <p className="text-sm leading-relaxed text-muted">
-            Quota refreshes every 3 months while the plan is active. Unused
-            quota does not pile into a private insurance pool. It resets so
-            the hospital can keep care available for the whole membership.
+            Every plan starts with 100% Care Quota at purchase. It then resets
+            to 100% every three months, up to the number of quota windows in
+            that tier. An upgrade starts a new plan at 100% and restarts its
+            schedule. Unused quota does not carry forward. Previously issued
+            family codes remain usable and keep their own remaining balances
+            across a refresh or upgrade.
           </p>
+          <div className="grid gap-3 md:grid-cols-3">
+            {Object.values(TIERS).map((tier) => (
+              <article key={tier.id} className="grid content-start gap-2 border border-border p-4">
+                <h3 className="font-semibold">{tier.name}</h3>
+                <p className="text-sm text-muted">{tier.durationMonths} months · {tier.quotaWindows} quota windows</p>
+                <p className="text-sm">{tier.quotaSchedule}</p>
+              </article>
+            ))}
+          </div>
         </section>
 
         <section className="mt-10 grid gap-6 md:grid-cols-2">

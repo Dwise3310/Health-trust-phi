@@ -13,7 +13,13 @@ import { createClient } from "@/lib/supabase/client";
 const ORDER: TierId[] = ["base", "plus", "prime"];
 const RANK: Record<TierId, number> = { base: 1, plus: 2, prime: 3 };
 
-type Sub = { tier: TierId; expires_at: string; quota_remaining: number };
+type Sub = {
+  tier: TierId;
+  expires_at: string;
+  quota_remaining: number;
+  quota_refreshes_used: number;
+  next_refresh_at: string;
+};
 
 export default function MembershipPage() {
   const { toast } = useToast();
@@ -35,7 +41,7 @@ export default function MembershipPage() {
     if (wallet) setBalance(Number(wallet.health_balance || 0));
     const { data: row } = await supabase
       .from("subscriptions")
-      .select("tier, expires_at, quota_remaining")
+      .select("tier, expires_at, quota_remaining, quota_refreshes_used, next_refresh_at")
       .eq("user_id", userId)
       .eq("active", true)
       .maybeSingle();
@@ -53,6 +59,13 @@ export default function MembershipPage() {
   }, []);
 
   const live = Boolean(sub && new Date(sub.expires_at) > new Date());
+  const activeWindow = sub
+    ? Math.min(Number(sub.quota_refreshes_used) + 1, TIERS[sub.tier].quotaWindows)
+    : 0;
+  const nextRefreshDate =
+    sub && new Date(sub.next_refresh_at) < new Date(sub.expires_at)
+      ? new Date(sub.next_refresh_at).toLocaleDateString("en-NG")
+      : null;
 
   // Same rule as the database: while a plan is live you can only move up.
   function lockReason(id: TierId): string | null {
@@ -89,6 +102,19 @@ export default function MembershipPage() {
         cannot move down until it ends.
       </PageHeader>
 
+      {sub && live ? (
+        <section className="grid gap-1 border border-border p-4">
+          <p className="font-semibold">
+            {TIERS[sub.tier].name} · Quota window {activeWindow} of {TIERS[sub.tier].quotaWindows}
+          </p>
+          <p className="text-sm text-muted">
+            {nextRefreshDate
+              ? `Next Care Quota reset: ${nextRefreshDate}.`
+              : "No further timed quota reset is scheduled before this plan expires."}
+          </p>
+        </section>
+      ) : null}
+
       <div className="split" style={{ "--cols": 3 } as React.CSSProperties}>
         {ORDER.map((id) => {
           const tier = TIERS[id];
@@ -124,15 +150,15 @@ export default function MembershipPage() {
                 </div>
                 <div>
                   <dt className="text-xs text-muted">Care Quota</dt>
-                  <dd className="font-semibold">100% less active code balances</dd>
+                  <dd className="font-semibold">100% per quota window</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-muted">Quota reset</dt>
-                  <dd className="font-semibold">100% on purchase or upgrade</dd>
+                  <dt className="text-xs text-muted">Quota windows</dt>
+                  <dd className="font-semibold">{tier.quotaWindows}</dd>
                 </div>
               </dl>
               <p className="text-xs leading-relaxed text-muted">
-                Every successful purchase or upgrade resets your Care Quota to 100%. Previously issued family codes keep their own remaining balances.
+                {tier.quotaSchedule}. A purchase or upgrade starts a fresh 100% quota window. Timed refreshes also reset it to 100%; previously issued family codes remain usable with their own balances.
               </p>
 
               <ul className="grid gap-2 text-sm">
@@ -192,7 +218,7 @@ export default function MembershipPage() {
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted">
               {TIERS[pick].priceHealth} Health (about {formatNaira(nairaFromHealth(TIERS[pick].priceHealth))})
-              leaves your wallet. Your Care Quota resets to 100%, including when you upgrade. Existing family codes keep their own remaining balances. Your current plan, if any, is replaced.
+              leaves your wallet. Your Care Quota starts at 100%, then follows this schedule: {TIERS[pick].quotaSchedule.toLowerCase()}. Existing family codes remain usable with their own balances. Your current plan, if any, is replaced.
             </p>
             <div className="mt-6 grid gap-2">
               <ActionButton variant="primary" onClick={() => pay(pick)} disabled={busy}>

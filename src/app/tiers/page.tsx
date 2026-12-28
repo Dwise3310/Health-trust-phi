@@ -27,9 +27,10 @@ export default function TiersPage() {
               <h2 className="text-2xl">{t.name}</h2>
               <p className="text-xl tabular-nums">{formatPrice(t.priceHealth)}</p>
               <p className="text-sm text-muted">
-                {t.durationMonths} months · {t.refreshes} quota refreshes ·
+                {t.durationMonths} months · {t.quotaWindows} full quota windows ·
                 queue rank {t.queue}
               </p>
+              <p className="text-sm text-muted">{t.quotaSchedule}</p>
               <ul className="grid gap-2 text-sm text-muted">
                 {t.perks.map((p) => (
                   <li key={p}>{p}</li>

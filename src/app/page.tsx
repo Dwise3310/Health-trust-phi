@@ -20,7 +20,7 @@ const UTILITIES = [
   {
     icon: HeartPulse,
     title: "Care Quota",
-    body: "Consultation and diagnosis sit inside a percentage the consultant confirms on site. It refreshes every three months while your plan is alive.",
+    body: "Consultation and diagnosis sit inside a percentage the consultant confirms on site. Every plan starts at 100% and refreshes every three months, with 2, 3 or 4 quota windows depending on the tier.",
   },
   {
     icon: Stethoscope,

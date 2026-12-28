@@ -12,6 +12,8 @@ type Sub = {
   tier: TierId;
   expires_at: string;
   quota_remaining: number;
+  quota_refreshes_used: number;
+  next_refresh_at: string;
 };
 
 type Visit = { id: number; kind: string; scheduled_at: string; duration_min: number };
@@ -55,7 +57,7 @@ export default function HomePage() {
         supabase.from("wallets").select("health_balance").eq("user_id", uid).maybeSingle(),
         supabase
           .from("subscriptions")
-          .select("tier, expires_at, quota_remaining")
+          .select("tier, expires_at, quota_remaining, quota_refreshes_used, next_refresh_at")
           .eq("user_id", uid)
           .eq("active", true)
           .maybeSingle(),
@@ -93,6 +95,11 @@ export default function HomePage() {
 
   const plan = sub ? TIERS[sub.tier] : null;
   const remaining = sub ? Math.max(0, Math.min(100, Number(sub.quota_remaining))) : 0;
+  const currentWindow = sub ? Math.min(Number(sub.quota_refreshes_used) + 1, TIERS[sub.tier].quotaWindows) : 0;
+  const nextRefreshDate =
+    sub && new Date(sub.next_refresh_at) < new Date(sub.expires_at)
+      ? new Date(sub.next_refresh_at).toLocaleDateString("en-NG")
+      : null;
   const nextSteps = MISSIONS.filter((m) => !doneMissions.includes(m.id)).slice(0, 3);
 
   return (
@@ -132,7 +139,7 @@ export default function HomePage() {
                   <div className="h-full rounded-full bg-primary" style={{ width: `${remaining}%` }} />
                 </div>
                 <p className="mt-2 text-xs text-muted">
-                  Care Quota resets to 100% whenever you purchase or upgrade a plan.
+                  Quota window {currentWindow} of {plan.quotaWindows}. {nextRefreshDate ? `Next reset: ${nextRefreshDate}.` : "No further timed reset is scheduled before expiry."}
                 </p>
               </div>
             </>

@@ -19,7 +19,8 @@ export const TIERS = {
     short: "Base",
     priceHealth: 250,
     durationMonths: 6,
-    refreshes: 2,
+    quotaWindows: 2,
+    quotaSchedule: "At purchase, then month 3",
     queue: 3,
     quotaHint: "Entry cover for everyday consults and diagnosis",
     perks: [
@@ -36,7 +37,8 @@ export const TIERS = {
     short: "Plus",
     priceHealth: 500,
     durationMonths: 9,
-    refreshes: 3,
+    quotaWindows: 3,
+    quotaSchedule: "At purchase, then months 3 and 6",
     queue: 2,
     quotaHint: "Wider cover and faster reception attention",
     perks: [
@@ -53,7 +55,8 @@ export const TIERS = {
     short: "Prime",
     priceHealth: 1000,
     durationMonths: 12,
-    refreshes: 4,
+    quotaWindows: 4,
+    quotaSchedule: "At purchase, then months 3, 6 and 9",
     queue: 1,
     quotaHint: "Highest cover, first in line, Prime lounge standing",
     perks: [
@@ -106,6 +109,7 @@ export const KIND_LABELS: Record<string, string> = {
   care_code: "Care Quota code",
   mission: "Mission reward",
   referral_cashback: "Referral cashback",
+  quota_refresh: "Care Quota refresh",
   deposit: "Deposit",
   test_credit: "Test credit",
 };
