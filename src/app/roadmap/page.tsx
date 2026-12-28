@@ -24,9 +24,14 @@ const NOW = [
     when: "Live after SQL part 5",
   },
   {
-    title: "Visit and pharmacy templates",
-    body: "Physical and audio booking, digital cards, dispensary shelves as templates.",
-    when: "Live after SQL part 5",
+    title: "Visit and pharmacy orders",
+    body: "Physical and audio booking, digital cards, grouped pharmacy checkout with one unique order number per bag, itemized order tracking, QR verification at reception, and printable order slips.",
+    when: "Live",
+  },
+  {
+    title: "Notifications and browser reminders",
+    body: "Member notification centre, unread badge, staff-configurable event channels, opt-in browser push, and server-scheduled audio call reminders 30 minutes before the booking.",
+    when: "Live; member enables browser push per device",
   },
 ];
 
@@ -60,9 +65,9 @@ const LATER = [
     when: "Same window as the naira rail",
   },
   {
-    title: "In-app audio call",
-    body: "Booking is live. The actual internet call (no WhatsApp) needs a media vendor.",
-    when: "About 1 week after vendor pick",
+    title: "Live in-app audio call",
+    body: "Booking, browser opt-in, and 30-minute reminders are live. Real-time audio connection, join controls, and call quality still need a media vendor.",
+    when: "After media vendor selection",
   },
   {
     title: "Real pharmacy catalog",
@@ -112,9 +117,9 @@ export default function RoadmapPage() {
         <p className="text-sm text-primary">Build log</p>
         <h1 className="mt-2 text-4xl md:text-5xl">Where Sure Health stands</h1>
         <p className="mt-4 text-lg leading-relaxed text-muted">
-          Honest map of what members can already do, what is blocked on one SQL
-          file, and what still needs hospital keys or a staff desk. Dates are
-          working estimates, not contracts.
+          Honest map of what members can already do, what still needs hospital
+          systems or provider keys, and what remains planned. Dates are working
+          estimates, not contracts.
         </p>
 
         <Block kicker="Already in the product" items={NOW} />
