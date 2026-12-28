@@ -9,6 +9,7 @@ export function PasswordField({
   onChange,
   autoComplete,
   minLength = 8,
+  required = true,
   matchClass = "",
 }: {
   id: string;
@@ -17,6 +18,7 @@ export function PasswordField({
   onChange: (value: string) => void;
   autoComplete?: string;
   minLength?: number;
+  required?: boolean;
   matchClass?: string;
 }) {
   const [show, setShow] = useState(false);
@@ -29,7 +31,7 @@ export function PasswordField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         minLength={minLength}
-        required
+        required={required}
         autoComplete={autoComplete}
         className={`${matchClass} pr-11`}
       />
