@@ -94,11 +94,18 @@ export function AdminApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  async function redeemInvitationCode() {
+    const result = await rpc<{ accepted: boolean; error?: string }>("sh_admin_accept_invite", {
+      p_access_code: accessCode,
+    });
+    if (!result.accepted) throw new Error(result.error || "The invitation could not be accepted.");
+  }
+
   async function acceptInvitation(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     try {
-      await rpc("sh_admin_accept_invite", { p_access_code: accessCode });
+      await redeemInvitationCode();
       const next = await rpc<AdminStatus>("sh_admin_status");
       await applyStatus(next);
     } catch (error) {
@@ -195,11 +202,15 @@ export function AdminApp() {
   async function confirmTotp(enroll: boolean) {
     setBusy(true);
     try {
-      const next = await rpc<AdminStatus>(
+      const next = await rpc<AdminStatus & { message?: string }>(
         enroll ? "sh_admin_confirm_totp" : "sh_admin_verify_totp",
         { p_code: code },
       );
       setCode("");
+      if (next.verified === false && next.message) {
+        toast(next.message);
+        return;
+      }
       await applyStatus(next, secret);
       toast(enroll ? "Authenticator is on" : "Desk unlocked");
     } catch (err) {
