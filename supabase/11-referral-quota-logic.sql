@@ -52,8 +52,8 @@ declare
   new_rank int;
   new_subscription_id bigint;
   reserved_percent numeric := 0;
-  referral_id bigint;
-  referrer_id uuid;
+  v_referral_id bigint;
+  v_referrer_id uuid;
   referrer_tier text;
   referral_percent numeric := 0;
   cashback numeric := 0;
@@ -157,16 +157,16 @@ begin
       || to_char(now(), 'DD Mon YYYY HH24:MI')
   );
 
-  select id, referrer_id
-  into referral_id, referrer_id
-  from public.referrals
-  where referred_id = auth.uid()
+  select r.id, r.referrer_id
+  into v_referral_id, v_referrer_id
+  from public.referrals r
+  where r.referred_id = auth.uid()
   for update;
 
-  if referral_id is not null and referrer_id is not null and referrer_id <> auth.uid() then
+  if v_referral_id is not null and v_referrer_id is not null and v_referrer_id <> auth.uid() then
     select tier into referrer_tier
     from public.subscriptions
-    where user_id = referrer_id
+    where user_id = v_referrer_id
       and active = true
       and expires_at > now()
     order by started_at desc
@@ -187,7 +187,7 @@ begin
           subscription_id, referral_id, referrer_id, referred_id,
           referrer_tier, referred_tier, percent, amount
         ) values (
-          new_subscription_id, referral_id, referrer_id, auth.uid(),
+          new_subscription_id, v_referral_id, v_referrer_id, auth.uid(),
           referrer_tier, p_tier, referral_percent, cashback
         )
         on conflict (subscription_id) do nothing
@@ -196,7 +196,7 @@ begin
         if payout_id is not null then
           update public.wallets
             set health_balance = health_balance + cashback
-            where user_id = referrer_id
+            where user_id = v_referrer_id
             returning health_balance into referrer_balance;
 
           if referrer_balance is null then
@@ -205,7 +205,7 @@ begin
 
           insert into public.wallet_tx (user_id, amount, kind, note)
           values (
-            referrer_id,
+            v_referrer_id,
             cashback,
             'referral_cashback',
             'Referral cashback · Sure Health ' || initcap(p_tier) || ' purchase · '
@@ -219,7 +219,7 @@ begin
 
           update public.referrals
             set percent = referral_percent
-            where id = referral_id;
+            where id = v_referral_id;
         end if;
       end if;
     end if;
