@@ -721,3 +721,25 @@ begin
   return result;
 end;
 $function$;
+
+-- Central permission helper also enforces the working-hours gate. This covers
+-- older staff RPCs that call sh_admin_can directly instead of sh_admin_require.
+create or replace function public.sh_admin_can(p_perm text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  if not public.sh_admin_is_allowed() or not public.sh_admin_verified() then return false; end if;
+  if not public.sh_admin_is_super() and not public.sh_admin_schedule_open() then return false; end if;
+  if public.sh_admin_is_super() then return true; end if;
+  return exists(
+    select 1
+    from public.staff_assignments s
+    join public.role_permissions p on p.role_id=s.role_id
+    where s.user_id=auth.uid() and s.active and p.permission=p_perm
+  );
+end;
+$function$;
