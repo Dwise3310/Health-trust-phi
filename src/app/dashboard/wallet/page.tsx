@@ -8,7 +8,6 @@ import { NavLink } from "@/components/nav-link";
 import { PageHeader, Segmented, StatusChip, statusTone } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import {
-  HEALTH_TO_NAIRA,
   KIND_LABELS,
   TEST_FAUCET,
   TIERS,
@@ -33,6 +32,7 @@ type Sub = {
   expires_at: string;
   quota_percent: number;
   quota_remaining: number;
+  next_refresh_at: string | null;
 };
 type Currency = "health" | "ngn" | "usd" | "eur";
 type Tab = "overview" | "codes" | "activity";
@@ -90,7 +90,7 @@ export default function WalletPage() {
       }
       const { data: row } = await supabase
         .from("subscriptions")
-        .select("tier, started_at, expires_at, quota_percent, quota_remaining")
+        .select("tier, started_at, expires_at, quota_percent, quota_remaining, next_refresh_at")
         .eq("user_id", userId)
         .eq("active", true)
         .maybeSingle();
@@ -210,10 +210,6 @@ export default function WalletPage() {
           <Segmented label="Show balance in" value={view} options={CURRENCIES} onChange={setView} />
         </div>
         <p className="font-serif text-4xl tabular-nums">{display}</p>
-        <p className="text-sm text-muted">
-          1 Health is ₦{HEALTH_TO_NAIRA}, fixed. USD and EUR use live naira rates
-          {fx ? `, last updated ${fx.asOf}` : ""}.
-        </p>
         <div className="flex flex-wrap gap-3">
           <NavLink href="/dashboard/withdraw" className="rounded-full border border-border px-4 py-2 text-sm font-semibold">
             Withdraw
@@ -245,8 +241,8 @@ export default function WalletPage() {
                     <div className="h-full rounded-full bg-primary" style={{ width: `${remaining}%` }} />
                   </div>
                   <div className="mt-2 flex items-start justify-between gap-3 text-[11px] leading-relaxed text-muted">
-                    <span>Care Quota last reset: {new Date(sub.started_at).toLocaleDateString("en-NG")}</span>
-                    <span className="text-right">{plan.short} expires on: {new Date(sub.expires_at).toLocaleDateString("en-NG")}</span>
+                    <span>Care Quota refreshes on: {sub.next_refresh_at ? new Date(sub.next_refresh_at).toLocaleDateString("en-NG") : "—"}</span>
+                    <span className="text-right">{plan.name} expires on: {new Date(sub.expires_at).toLocaleDateString("en-NG")}</span>
                   </div>
                 </div>
                 {sub.tier !== "prime" ? (
