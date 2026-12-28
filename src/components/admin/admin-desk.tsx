@@ -1,5 +1,7 @@
 "use client";
 
+import { createPortal } from "react-dom";
+
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { HeartbeatLoader } from "@/components/heartbeat-loader";
@@ -622,7 +624,17 @@ function FinancialRecordModal({
   const { toast } = useToast();
   const [qr, setQr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const recordId = record.record_id || `${record.record_type.toUpperCase()}-${record.internal_id}`;
+
+  useEffect(() => { setMounted(true); }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [mounted]);
 
   useEffect(() => {
     let alive = true;
@@ -683,7 +695,9 @@ function FinancialRecordModal({
     }
   }
 
-  return (
+  if (!mounted) return null;
+
+  return createPortal(
     <div
       className="fixed inset-0 z-[100] grid place-items-center bg-black/70 p-3 backdrop-blur-md sm:p-6"
       role="presentation"
@@ -692,7 +706,7 @@ function FinancialRecordModal({
       }}
     >
       <section
-        className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-bg p-4 shadow-2xl sm:p-6"
+        className="max-h-[min(90dvh,900px)] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-2xl border border-border bg-bg p-4 shadow-2xl sm:p-6"
         role="dialog"
         aria-modal="true"
         aria-labelledby="financial-record-title"
@@ -755,7 +769,8 @@ function FinancialRecordModal({
           </div>
         </div>
       </section>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
