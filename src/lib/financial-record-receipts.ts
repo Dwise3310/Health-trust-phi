@@ -120,7 +120,7 @@ export async function downloadFinancialRecord(
 ) {
   const { jsPDF } = await import("jspdf");
   const contentRows = rows(record);
-  const lineRows = contentRows.map(([label, value]) => {
+  const lineRows = contentRows.map(([, value]) => {
     const lines = String(value || "-").match(/.{1,34}(?:\s|$)|.{1,34}/g) || ["-"];
     return { label, value: String(value || "-"), lines };
   });
