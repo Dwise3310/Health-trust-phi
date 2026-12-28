@@ -813,3 +813,8 @@ begin
   raise exception 'Direct staff provisioning is disabled. Create an invitation with sh_admin_invite and a one-time access code.';
 end;
 $function$;
+
+-- Schedule helpers are internal implementation details; only the guarded
+-- super-admin RPC exposes the configuration.
+revoke all on function public.sh_admin_schedule_open() from public,anon,authenticated;
+revoke all on function public.sh_admin_schedule_snapshot() from public,anon,authenticated;
