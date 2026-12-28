@@ -1491,7 +1491,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
     setScheduleBusy(true);
     try {
       const row = await rpc<WorkSchedule>("sh_admin_work_schedule");
-      setSchedule({...row,start_time:row.start_time?.slice(0,5)||null,end_time:row.end_time?.slice(0,5)||null});
+      setSchedule({...row,start_time:row.start_time?.slice(0,5)||"08:00",end_time:row.end_time?.slice(0,5)||"17:00"});
     } catch (error) { toast(error instanceof Error ? error.message : "Could not load work schedule"); }
     finally { setScheduleBusy(false); }
   }
@@ -1696,7 +1696,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
           </div></fieldset>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4"><p className="text-xs text-muted">Current access: <strong className={schedule.open?"text-ok":"text-danger"}>{schedule.enabled?(schedule.open?"OPEN":"CLOSED"):"UNRESTRICTED"}</strong></p>
             <button type="button" disabled={scheduleSaving} onClick={()=>void saveSchedule()} className="rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-fg disabled:opacity-50">{scheduleSaving?"Saving…":"Save work schedule"}</button></div>
-          <p className="text-xs leading-relaxed text-muted">The schedule is enforced by database permission checks, not just by hiding the page. A staff session is checked periodically and sensitive actions are rejected outside working hours. Keep the schedule disabled until ready to enforce the configured hours.</p>
+          <p className="text-xs leading-relaxed text-muted">The schedule is enforced by database permission checks, not just by hiding the page. A staff session is checked periodically and sensitive actions are rejected outside working hours. The displayed 08:00–17:00 values are starting defaults, not hospital policy. Confirm the actual hours with management before enabling enforcement.</p>
         </>}
       </section>:null}
     </section>
