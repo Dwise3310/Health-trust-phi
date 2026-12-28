@@ -2164,7 +2164,7 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
             <li>Send the invited email and access code to the staff member privately.</li>
             <li>They open <a href="/admin" className="font-semibold text-primary underline">/admin</a> and choose first-time staff access.</li>
             <li>They enter the same email and code. New accounts verify the email address before continuing.</li>
-            <li>They replace the temporary code with a private password, enrol an authenticator once, and then enter the desk.</li>
+            <li>They enrol and verify an authenticator once, replace the temporary code with a private password, then enter the desk.</li>
             <li>The assigned role controls which sections are unlocked. Other sections remain visible but locked.</li>
           </ol>
         </section>
