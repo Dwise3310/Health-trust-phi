@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { REFERRAL_PERCENT, TIERS, type TierId } from "@/lib/constants";
-import { formatWhen } from "@/lib/utils";
+import { formatHealth, formatWhen } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 
 const ORDER: TierId[] = ["base", "plus", "prime"];
@@ -16,6 +16,8 @@ type Person = {
   name: string;
   plan: string;
 };
+
+type Cashback = { amount: number; note: string | null; created_at: string };
 
 function rateLine(you: TierId | null) {
   if (!you) {
@@ -29,6 +31,7 @@ export default function ReferralDashPage() {
   const { toast } = useToast();
   const [code, setCode] = useState("");
   const [people, setPeople] = useState<Person[]>([]);
+  const [cashback, setCashback] = useState<Cashback[]>([]);
   const [tier, setTier] = useState<TierId | null>(null);
 
   useEffect(() => {
@@ -55,9 +58,27 @@ export default function ReferralDashPage() {
         .select("tier")
         .eq("user_id", uid)
         .eq("active", true)
+        .gt("expires_at", new Date().toISOString())
+        .order("started_at", { ascending: false })
+        .limit(1)
         .maybeSingle();
       if (sub?.tier && (sub.tier === "base" || sub.tier === "plus" || sub.tier === "prime")) {
         setTier(sub.tier);
+      }
+
+      const { data: cashbackRows, error: cashbackError } = await supabase
+        .from("wallet_tx")
+        .select("amount, note, created_at")
+        .eq("user_id", uid)
+        .eq("kind", "referral_cashback")
+        .order("created_at", { ascending: false });
+      if (cashbackError) toast(cashbackError.message);
+      if (!cashbackError) {
+        setCashback((cashbackRows || []).map((row) => ({
+          amount: Number(row.amount || 0),
+          note: row.note,
+          created_at: row.created_at,
+        })));
       }
 
       const { data: refs } = await supabase
@@ -119,6 +140,26 @@ export default function ReferralDashPage() {
             <Copy className="size-3.5" />
           </button>
         </div>
+      </section>
+
+      <section className="grid gap-3 border-t border-border pt-8">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="text-lg">Referral cashback</h2>
+          <p className="font-semibold tabular-nums">{formatHealth(cashback.reduce((sum, row) => sum + row.amount, 0))}</p>
+        </div>
+        <p className="text-sm text-muted">Total cashback credited to your Health wallet. It is included in your wallet balance and can be withdrawn.</p>
+        {cashback.length === 0 ? (
+          <p className="text-sm text-muted">No referral cashback has been credited yet.</p>
+        ) : (
+          <ul className="rows">
+            {cashback.slice(0, 5).map((row, index) => (
+              <li key={`${row.created_at}-${index}`}>
+                <p className="text-sm font-semibold">+{formatHealth(row.amount)}</p>
+                <p className="mt-1 text-xs text-muted">{row.note || "Referral cashback"} · {formatWhen(row.created_at)}</p>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="grid gap-3 border-t border-border pt-8">

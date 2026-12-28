@@ -239,8 +239,10 @@ export default function WalletPage() {
               <>
                 <p className="text-xl font-semibold">{plan.name}</p>
                 <p className="text-sm text-muted">
-                  Active until {new Date(sub.expires_at).toLocaleDateString("en-NG")}. Next Care Quota refresh{" "}
-                  {new Date(sub.next_refresh_at).toLocaleDateString("en-NG")}.
+                  Active until {new Date(sub.expires_at).toLocaleDateString("en-NG")}.{" "}
+                  {new Date(sub.next_refresh_at) < new Date(sub.expires_at)
+                    ? <>Next Care Quota refresh {new Date(sub.next_refresh_at).toLocaleDateString("en-NG")}.</>
+                    : "No further Care Quota refresh is due before this plan expires."}
                 </p>
                 <div>
                   <div className="flex items-baseline justify-between text-sm">

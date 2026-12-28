@@ -133,7 +133,9 @@ export default function HomePage() {
                   <div className="h-full rounded-full bg-primary" style={{ width: `${remaining}%` }} />
                 </div>
                 <p className="mt-2 text-xs text-muted">
-                  Refreshes {new Date(sub.next_refresh_at).toLocaleDateString("en-NG")}
+                  {new Date(sub.next_refresh_at) < new Date(sub.expires_at)
+                    ? "Next refresh " + new Date(sub.next_refresh_at).toLocaleDateString("en-NG")
+                    : "No further Care Quota refresh is due before this plan expires."}
                 </p>
               </div>
             </>
