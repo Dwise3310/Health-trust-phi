@@ -245,7 +245,7 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
           {section === "patients" ? <PatientsPane /> : null}
           {section === "roles" ? <RolesPane superAdmin={Boolean(status.super)} /> : null}
           {section === "notifications" ? <NotificationsPane /> : null}
-          {section === "logo" ? <LogoPane /> : null>
+          {section === "logo" ? <LogoPane /> : null}
           {section === "audit" ? <AuditPane /> : null}
         </div>
       </div>
