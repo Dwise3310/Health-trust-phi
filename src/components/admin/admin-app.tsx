@@ -123,7 +123,7 @@ export function AdminApp() {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password: accessCode,
-          options: { emailRedirectTo: window.location.origin + "/admin" },
+          options: { emailRedirectTo: window.location.origin + "/auth/callback?next=/admin" },
         });
         if (error) {
           if (/already|registered/i.test(error.message)) {
