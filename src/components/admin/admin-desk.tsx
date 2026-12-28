@@ -2088,7 +2088,7 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
       {!data ? <HeartbeatLoader label="Loading roles and staff" /> : null}
 
       <section className="grid gap-3">
-        <h2 className="text-lg font-semibold">Permission roles</h2>
+        <div><h2 className="text-lg font-semibold">Permission roles</h2><p className="mt-1 text-xs text-muted">Changes apply to every staff account assigned to that role.</p></div>
         {(data?.roles || []).map((role) => (
           <div key={role.id} className="grid gap-3 border-b border-border pb-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2102,7 +2102,7 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
                 </button>
               ) : null}
             </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-2">
+            <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
               {ADMIN_PERMISSIONS.map((permission) => {
                 const checked = role.permissions.includes(permission.id);
                 return (
@@ -2122,8 +2122,8 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
         ))}
 
         {superAdmin ? (
-          <form className="flex flex-wrap gap-2" onSubmit={(event) => void createRole(event)}>
-            <input value={name} onChange={(event) => setName(event.target.value)} placeholder="New custom role name" className="rounded-xl border border-border bg-bg px-3 py-2 text-sm" />
+          <form className="flex max-w-xl flex-wrap gap-2" onSubmit={(event) => void createRole(event)}>
+            <input value={name} onChange={(event) => setName(event.target.value)} placeholder="New custom role name" className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 text-sm" />
             <button type="submit" disabled={name.trim().length < 2} className="rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg disabled:opacity-50">Create role</button>
           </form>
         ) : null}
