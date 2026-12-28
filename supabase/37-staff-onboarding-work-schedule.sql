@@ -953,3 +953,6 @@ end;
 $function$;
 
 revoke all on function public.sh_admin_current_shift_day() from public,anon,authenticated;
+
+-- Refresh PostgREST's function catalogue after this migration is applied.
+notify pgrst, 'reload schema';
