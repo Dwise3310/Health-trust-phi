@@ -129,7 +129,7 @@ export function AdminApp() {
         let next = await rpc<AdminStatus>("sh_admin_status");
         if (!next.allowed) {
           if (!accessCode.trim()) throw new Error("This email has a pending staff invitation. Enter its access code to accept it.");
-          await rpc("sh_admin_accept_invite", { p_access_code: accessCode });
+          await redeemInvitationCode();
           next = await rpc<AdminStatus>("sh_admin_status");
         }
         await applyStatus(next);
@@ -155,7 +155,7 @@ export function AdminApp() {
           toast("Confirm the email address, then return to /admin and use Existing account with the access code as the current password.");
           return;
         }
-        await rpc("sh_admin_accept_invite", { p_access_code: accessCode });
+        await redeemInvitationCode();
         const next = await rpc<AdminStatus>("sh_admin_status");
         await applyStatus(next);
       }
