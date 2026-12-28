@@ -670,7 +670,7 @@ function FinancialRecordModal({
     ["Bank",record.bank_name || "-"],
     ["Account name",record.bank_account_name || "-"],
     ["Bank account number",record.bank_account || "-"],
-    ["Wallet transaction",record.transaction_id || "-"],
+    ["Wallet transaction ID (internal)",record.transaction_id || "-"],
     ["Created",when(record.created_at)],
     ["Handled",record.handled_at ? when(record.handled_at) : "Not recorded"],
     ["Handled by",record.handled_by || "-"],
