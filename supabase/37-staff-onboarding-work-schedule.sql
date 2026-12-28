@@ -1,0 +1,542 @@
+-- Sure Health · 37 · secure staff invitations, work schedule and reception audit
+-- Run manually in Supabase SQL Editor after reviewing the deployment plan.
+-- No member, wallet, clinical or transaction records are dropped.
+
+alter table public.staff_invites
+  add column if not exists access_code_hash text,
+  add column if not exists access_code_attempts integer not null default 0,
+  add column if not exists access_code_locked_until timestamptz;
+
+create table if not exists public.staff_work_schedule (
+  id smallint primary key check (id = 1),
+  enabled boolean not null default false,
+  timezone_name text not null default 'Africa/Lagos',
+  start_time time,
+  end_time time,
+  weekdays smallint[] not null default array[1,2,3,4,5]::smallint[],
+  updated_by uuid references auth.users(id) on delete set null,
+  updated_at timestamptz not null default now(),
+  constraint staff_work_schedule_weekdays_valid
+    check (weekdays <@ array[1,2,3,4,5,6,7]::smallint[])
+);
+
+insert into public.staff_work_schedule(id)
+values (1)
+on conflict (id) do nothing;
+
+alter table public.staff_work_schedule enable row level security;
+revoke all on public.staff_work_schedule from public, anon, authenticated;
+
+create or replace function public.sh_admin_schedule_open()
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  s public.staff_work_schedule%rowtype;
+  local_now timestamp;
+  local_time time;
+  local_day integer;
+begin
+  if public.sh_admin_is_super() then return true; end if;
+  select * into s from public.staff_work_schedule where id=1;
+  if not found or not s.enabled then return true; end if;
+  if s.start_time is null or s.end_time is null or cardinality(s.weekdays)=0 then
+    return false;
+  end if;
+
+  local_now := now() at time zone s.timezone_name;
+  local_time := local_now::time;
+  local_day := extract(isodow from local_now)::integer;
+
+  if s.start_time < s.end_time then
+    return local_day=any(s.weekdays)
+      and local_time >= s.start_time
+      and local_time < s.end_time;
+  end if;
+
+  return (
+    local_day=any(s.weekdays) and local_time >= s.start_time
+  ) or (
+    (case when local_day=1 then 7 else local_day-1 end)=any(s.weekdays)
+    and local_time < s.end_time
+  );
+end;
+$function$;
+
+create or replace function public.sh_admin_is_allowed()
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  if auth.uid() is null or public.sh_admin_email() is null then return false; end if;
+  if exists (
+    select 1 from public.admin_allowlist a
+    where lower(a.email)=public.sh_admin_email() and a.active
+  ) then return true; end if;
+  return exists (
+    select 1 from public.staff_assignments s
+    where s.user_id=auth.uid() and s.active
+  );
+end;
+$function$;
+
+-- Pending invitations no longer grant desk access just because an email matches.
+-- A staff member must authenticate and explicitly redeem the invitation code.
+create or replace function public.sh_admin_claim_invites()
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  return;
+end;
+$function$;
+
+drop function if exists public.sh_admin_invite(text,bigint);
+
+create or replace function public.sh_admin_invite(
+  p_email text,
+  p_role_id bigint,
+  p_access_code text
+)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  em text := lower(trim(p_email));
+begin
+  if not public.sh_admin_is_super() or not public.sh_admin_verified() then
+    raise exception 'Only the verified super admin can invite staff';
+  end if;
+  if em is null or em !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' then
+    raise exception 'Enter a valid email address';
+  end if;
+  if length(coalesce(p_access_code,'')) < 12 then
+    raise exception 'Access codes must contain at least 12 characters';
+  end if;
+  if length(p_access_code) > 128 then raise exception 'Access code is too long'; end if;
+  if not exists(select 1 from public.roles where id=p_role_id) then
+    raise exception 'Pick a role';
+  end if;
+  if exists(
+    select 1 from public.admin_allowlist a
+    where lower(a.email)=em and a.active and a.is_super
+  ) then
+    raise exception 'The super admin account cannot be assigned a staff role';
+  end if;
+
+  delete from public.staff_invites where lower(email)=em and not accepted;
+  insert into public.staff_invites(
+    email,role_id,invited_by,accepted,access_code_hash,access_code_attempts,access_code_locked_until
+  )
+  values(
+    em,p_role_id,auth.uid(),false,
+    extensions.crypt(p_access_code,extensions.gen_salt('bf')),0,null
+  );
+
+  perform public.sh_admin_audit('staff_invite_created',em || ' · role ' || p_role_id);
+end;
+$function$;
+
+create or replace function public.sh_admin_check_staff_invite(
+  p_email text,
+  p_access_code text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  invite public.staff_invites%rowtype;
+  em text := lower(trim(coalesce(p_email,'')));
+begin
+  if em !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' or length(coalesce(p_access_code,'')) < 12 then
+    return false;
+  end if;
+
+  select * into invite
+  from public.staff_invites
+  where lower(email)=em and accepted=false and access_code_hash is not null
+  order by created_at desc
+  limit 1
+  for update;
+
+  if not found or (invite.access_code_locked_until is not null and invite.access_code_locked_until > now()) then
+    return false;
+  end if;
+
+  if extensions.crypt(p_access_code,invite.access_code_hash)=invite.access_code_hash then
+    update public.staff_invites set access_code_attempts=0,access_code_locked_until=null where id=invite.id;
+    return true;
+  end if;
+
+  update public.staff_invites
+  set access_code_attempts=access_code_attempts+1,
+      access_code_locked_until=case when access_code_attempts+1 >= 8 then now()+interval '15 minutes' else access_code_locked_until end
+  where id=invite.id;
+  return false;
+end;
+$function$;
+
+create or replace function public.sh_admin_accept_invite(p_access_code text)
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  em text := public.sh_admin_email();
+  invite public.staff_invites%rowtype;
+  nm text;
+begin
+  if auth.uid() is null or em is null then raise exception 'Sign in with the invited email first'; end if;
+  select * into invite
+  from public.staff_invites
+  where lower(email)=em and accepted=false and access_code_hash is not null
+  order by created_at desc
+  limit 1
+  for update;
+
+  if not found then raise exception 'No active invitation exists for this email'; end if;
+  if invite.access_code_locked_until is not null and invite.access_code_locked_until > now() then
+    raise exception 'Too many incorrect access codes. Try again later.';
+  end if;
+  if extensions.crypt(coalesce(p_access_code,''),invite.access_code_hash) <> invite.access_code_hash then
+    update public.staff_invites
+    set access_code_attempts=access_code_attempts+1,
+        access_code_locked_until=case when access_code_attempts+1 >= 8 then now()+interval '15 minutes' else access_code_locked_until end
+    where id=invite.id;
+    raise exception 'The access code does not match this invitation';
+  end if;
+
+  select full_name into nm from public.profiles where id=auth.uid();
+  insert into public.profiles(id,full_name)
+  values(auth.uid(),coalesce(nm,split_part(em,'@',1)))
+  on conflict(id) do nothing;
+
+  insert into public.staff_assignments(user_id,role_id,active)
+  values(auth.uid(),invite.role_id,true)
+  on conflict(user_id) do update set role_id=excluded.role_id,active=true;
+
+  update public.profiles set role='staff' where id=auth.uid() and role='member';
+  update public.staff_invites
+  set accepted=true,access_code_hash=null,access_code_attempts=0,access_code_locked_until=null
+  where id=invite.id;
+
+  insert into public.staff_security(user_id,must_change_password)
+  values(auth.uid(),true)
+  on conflict(user_id) do update
+    set must_change_password=true,verified_until=null,failed_count=0,locked_until=null;
+
+  perform public.sh_admin_audit('staff_invite_accepted',em || ' · role ' || invite.role_id);
+  return json_build_object('accepted',true,'must_change_password',true);
+end;
+$function$;
+
+create or replace function public.sh_admin_schedule_snapshot()
+returns json
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare s public.staff_work_schedule%rowtype;
+begin
+  select * into s from public.staff_work_schedule where id=1;
+  return json_build_object(
+    'enabled',coalesce(s.enabled,false),
+    'timezone',coalesce(s.timezone_name,'Africa/Lagos'),
+    'start_time',s.start_time,
+    'end_time',s.end_time,
+    'weekdays',coalesce(s.weekdays,array[1,2,3,4,5]::smallint[]),
+    'open',public.sh_admin_schedule_open()
+  );
+end;
+$function$;
+
+create or replace function public.sh_admin_work_schedule()
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  if not public.sh_admin_is_super() or not public.sh_admin_verified() then
+    raise exception 'Only the verified super admin can view work schedule settings';
+  end if;
+  return public.sh_admin_schedule_snapshot();
+end;
+$function$;
+
+create or replace function public.sh_admin_save_work_schedule(
+  p_enabled boolean,
+  p_timezone text,
+  p_start_time time,
+  p_end_time time,
+  p_weekdays smallint[]
+)
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  tz text := trim(coalesce(p_timezone,''));
+begin
+  if not public.sh_admin_is_super() or not public.sh_admin_verified() then
+    raise exception 'Only the verified super admin can change work schedule settings';
+  end if;
+  if not exists(select 1 from pg_timezone_names where name=tz) then
+    raise exception 'Choose a valid time zone';
+  end if;
+  if p_enabled and (p_start_time is null or p_end_time is null or p_start_time=p_end_time) then
+    raise exception 'Set different opening and closing times';
+  end if;
+  if p_enabled and (coalesce(cardinality(p_weekdays),0)=0 or not (p_weekdays <@ array[1,2,3,4,5,6,7]::smallint[])) then
+    raise exception 'Choose at least one valid working day';
+  end if;
+
+  insert into public.staff_work_schedule(id,enabled,timezone_name,start_time,end_time,weekdays,updated_by,updated_at)
+  values(1,coalesce(p_enabled,false),tz,p_start_time,p_end_time,coalesce(p_weekdays,array[1,2,3,4,5]::smallint[]),auth.uid(),now())
+  on conflict(id) do update set
+    enabled=excluded.enabled,timezone_name=excluded.timezone_name,
+    start_time=excluded.start_time,end_time=excluded.end_time,
+    weekdays=excluded.weekdays,updated_by=excluded.updated_by,updated_at=now();
+
+  perform public.sh_admin_audit('work_schedule_updated',
+    case when p_enabled then tz || ' · ' || p_start_time::text || '–' || p_end_time::text
+    else 'Automatic staff time restriction disabled' end);
+  return public.sh_admin_schedule_snapshot();
+end;
+$function$;
+
+create or replace function public.sh_admin_status()
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  uid uuid := auth.uid();
+  em text;
+  nm text;
+  enabled boolean := false;
+  must_change boolean := false;
+  schedule_open boolean := true;
+begin
+  if uid is null then return json_build_object('allowed',false); end if;
+  perform public.sh_admin_claim_invites();
+  em := public.sh_admin_email();
+
+  if not public.sh_admin_is_allowed() then
+    return json_build_object('allowed',false,'email',em);
+  end if;
+
+  schedule_open := public.sh_admin_schedule_open();
+  if not schedule_open and not public.sh_admin_is_super() then
+    update public.staff_security set verified_until=null where user_id=uid;
+  end if;
+
+  select full_name into nm from public.profiles where id=uid;
+  select coalesce(totp_enabled,false),coalesce(must_change_password,false)
+  into enabled,must_change
+  from public.staff_security
+  where user_id=uid;
+
+  return json_build_object(
+    'allowed',true,
+    'super',public.sh_admin_is_super(),
+    'email',em,
+    'name',coalesce(nm,'Staff'),
+    'permissions',public.sh_admin_perms(),
+    'totp_enabled',coalesce(enabled,false),
+    'verified',public.sh_admin_verified(),
+    'must_change_password',coalesce(must_change,false),
+    'schedule_open',schedule_open,
+    'schedule',public.sh_admin_schedule_snapshot()
+  );
+end;
+$function$;
+
+create or replace function public.sh_admin_require(p_perm text)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  if not public.sh_admin_is_allowed() then raise exception 'This door is for hospital staff'; end if;
+  if not public.sh_admin_is_super() and not public.sh_admin_schedule_open() then
+    raise exception 'The staff desk is outside its scheduled working hours';
+  end if;
+  if not public.sh_admin_verified() then raise exception 'Enter your authenticator code first'; end if;
+  if not public.sh_admin_can(p_perm) then raise exception 'Your role cannot do that'; end if;
+end;
+$function$;
+
+create or replace function public.sh_admin_enroll_totp()
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  uid uuid := auth.uid();
+  em text;
+  secret text;
+  enabled boolean;
+begin
+  if uid is null or not public.sh_admin_is_allowed() then raise exception 'This door is for hospital staff'; end if;
+  if not public.sh_admin_is_super() and not public.sh_admin_schedule_open() then
+    raise exception 'The staff desk is outside its scheduled working hours';
+  end if;
+  em := public.sh_admin_email();
+  insert into public.staff_security(user_id) values(uid) on conflict(user_id) do nothing;
+  select totp_secret,totp_enabled into secret,enabled from public.staff_security where user_id=uid;
+  if enabled then raise exception 'Authenticator is already on. Enter the current code.'; end if;
+  if secret is null or secret='' then
+    secret := public.sh_random_base32(32);
+    update public.staff_security set totp_secret=secret where user_id=uid;
+  end if;
+  return json_build_object(
+    'secret',secret,
+    'otpauth','otpauth://totp/Sure%20Health:' || replace(em,'@','%40')
+      || '?secret=' || secret || '&issuer=Sure%20Health&digits=6&period=30'
+  );
+end;
+$function$;
+
+create or replace function public.sh_admin_confirm_totp(p_code text)
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  if not public.sh_admin_is_allowed() then raise exception 'This door is for hospital staff'; end if;
+  if not public.sh_admin_is_super() and not public.sh_admin_schedule_open() then
+    raise exception 'The staff desk is outside its scheduled working hours';
+  end if;
+  perform public.sh_admin_check_code(p_code);
+  update public.staff_security set totp_enabled=true,verified_until=now()+interval '12 hours'
+  where user_id=auth.uid();
+  perform public.sh_admin_audit('totp_on','Authenticator turned on');
+  return public.sh_admin_status();
+end;
+$function$;
+
+create or replace function public.sh_admin_verify_totp(p_code text)
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  if not public.sh_admin_is_allowed() then raise exception 'This door is for hospital staff'; end if;
+  if not public.sh_admin_is_super() and not public.sh_admin_schedule_open() then
+    raise exception 'The staff desk is outside its scheduled working hours';
+  end if;
+  if not exists(select 1 from public.staff_security where user_id=auth.uid() and totp_enabled) then
+    raise exception 'Set up the authenticator first';
+  end if;
+  perform public.sh_admin_check_code(p_code);
+  update public.staff_security set verified_until=now()+interval '12 hours' where user_id=auth.uid();
+  perform public.sh_admin_audit('totp_ok','Staff desk unlocked');
+  return public.sh_admin_status();
+end;
+$function$;
+
+create or replace function public.sh_admin_lookup_card(p_code text)
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  result json;
+  needle text := upper(trim(p_code));
+begin
+  perform public.sh_admin_require('codes.check');
+  select json_build_object(
+    'code',c.public_code,'type',c.card_type,'cost',c.health_cost,'status',c.status,
+    'issued_at',c.created_at,'member',coalesce(pr.full_name,'Member'),
+    'email',coalesce(au.email,''),'phone',coalesce(pr.phone,''),'tier',coalesce(sub.tier,'none')
+  ) into result
+  from public.appointment_cards c
+  join public.profiles pr on pr.id=c.user_id
+  left join auth.users au on au.id=c.user_id
+  left join lateral (
+    select s.tier from public.subscriptions s
+    where s.user_id=c.user_id and s.active order by s.started_at desc limit 1
+  ) sub on true
+  where upper(c.public_code)=needle;
+
+  if result is null then raise exception 'No appointment card matches that code'; end if;
+  perform public.sh_admin_audit('reception_lookup','appointment card ' || needle);
+  return result;
+end;
+$function$;
+
+create or replace function public.sh_admin_audit_reception(p_action text,p_details text)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  perform public.sh_admin_require('codes.check');
+  if p_action not in ('lookup','print','download','qr_scan') then
+    raise exception 'Unsupported reception audit action';
+  end if;
+  perform public.sh_admin_audit('reception_' || p_action,left(coalesce(p_details,''),400));
+end;
+$function$;
+
+create or replace function public.sh_admin_reception_activity()
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  perform public.sh_admin_require('codes.check');
+  return coalesce((
+    select json_agg(json_build_object(
+      'action',a.action,'details',a.details,'at',a.created_at
+    ) order by a.created_at desc)
+    from (
+      select action,details,created_at
+      from public.audit_log
+      where actor_id=auth.uid()
+        and (action like 'reception_%' or action in ('code_lookup','code_use'))
+      order by created_at desc
+      limit 100
+    ) a
+  ),'[]'::json);
+end;
+$function$;
+
+revoke all on function public.sh_admin_invite(text,bigint,text) from public,anon,authenticated;
+grant execute on function public.sh_admin_invite(text,bigint,text) to authenticated;
+revoke all on function public.sh_admin_check_staff_invite(text,text) from public,anon,authenticated;
+grant execute on function public.sh_admin_check_staff_invite(text,text) to anon,authenticated;
+revoke all on function public.sh_admin_accept_invite(text) from public,anon,authenticated;
+grant execute on function public.sh_admin_accept_invite(text) to authenticated;
+revoke all on function public.sh_admin_work_schedule() from public,anon,authenticated;
+grant execute on function public.sh_admin_work_schedule() to authenticated;
+revoke all on function public.sh_admin_save_work_schedule(boolean,text,time,time,smallint[]) from public,anon,authenticated;
+grant execute on function public.sh_admin_save_work_schedule(boolean,text,time,time,smallint[]) to authenticated;
+revoke all on function public.sh_admin_audit_reception(text,text) from public,anon,authenticated;
+grant execute on function public.sh_admin_audit_reception(text,text) to authenticated;
+revoke all on function public.sh_admin_reception_activity() from public,anon,authenticated;
+grant execute on function public.sh_admin_reception_activity() to authenticated;
