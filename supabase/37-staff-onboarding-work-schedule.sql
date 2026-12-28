@@ -818,3 +818,55 @@ $function$;
 -- super-admin RPC exposes the configuration.
 revoke all on function public.sh_admin_schedule_open() from public,anon,authenticated;
 revoke all on function public.sh_admin_schedule_snapshot() from public,anon,authenticated;
+
+-- Return explicit built-in-role and invitation state for the redesigned Roles UI.
+create or replace function public.sh_admin_roles()
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  perform public.sh_admin_require('roles.manage');
+  return json_build_object(
+    'roles',coalesce((
+      select json_agg(json_build_object(
+        'id',r.id,
+        'name',r.name,
+        'system',r.name in ('Reception','Pharmacy','Clinician','Finance'),
+        'permissions',coalesce((
+          select json_agg(p.permission order by p.permission)
+          from public.role_permissions p where p.role_id=r.id
+        ),'[]'::json)
+      ) order by r.name)
+      from public.roles r
+    ),'[]'::json),
+    'staff',coalesce((
+      select json_agg(json_build_object(
+        'user_id',s.user_id,
+        'email',coalesce(au.email,''),
+        'name',coalesce(pr.full_name,'Staff'),
+        'role_id',s.role_id,
+        'role_name',r.name,
+        'active',s.active,
+        'totp_enabled',coalesce(ss.totp_enabled,false),
+        'must_change_password',coalesce(ss.must_change_password,false)
+      ) order by pr.full_name)
+      from public.staff_assignments s
+      join public.roles r on r.id=s.role_id
+      join public.profiles pr on pr.id=s.user_id
+      left join auth.users au on au.id=s.user_id
+      left join public.staff_security ss on ss.user_id=s.user_id
+    ),'[]'::json),
+    'invites',coalesce((
+      select json_agg(json_build_object(
+        'id',i.id,'email',i.email,'role_name',r.name,
+        'accepted',i.accepted,'created_at',i.created_at,
+        'access_code_ready',i.access_code_hash is not null
+      ) order by i.created_at desc)
+      from public.staff_invites i
+      join public.roles r on r.id=i.role_id
+    ),'[]'::json)
+  );
+end;
+$function$;
