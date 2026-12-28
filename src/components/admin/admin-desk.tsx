@@ -1687,6 +1687,194 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
   );
 }
 
+function PatientsPane() {
+  const { toast } = useToast();
+  const [q, setQ] = useState("");
+  const [list, setList] = useState<PatientSum[]>([]);
+  const [folder, setFolder] = useState<PatientFolder | null>(null);
+  const [notes, setNotes] = useState<ChartNote[]>([]);
+  const [tab, setTab] = useState<"info" | "chart" | "codes" | "visits" | "wallet">("info");
+  const [kind, setKind] = useState("complaint");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(true);
+
+  async function search(query = q) {
+    setBusy(true);
+    try {
+      const data = await rpc<PatientSum[]>("sh_admin_patients", { p_query: query });
+      setList(Array.isArray(data) ? data : []);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Search failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void search("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function open(id: string) {
+    try {
+      setFolder(await rpc<PatientFolder>("sh_admin_patient", { p_id: id }));
+      setTab("info");
+      try {
+        const rows = await rpc<ChartNote[]>("sh_admin_records", { p_user: id });
+        setNotes(Array.isArray(rows) ? rows : []);
+      } catch {
+        setNotes([]);
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not open the folder");
+    }
+  }
+
+  async function saveNote(e: FormEvent) {
+    e.preventDefault();
+    if (!folder) return;
+    try {
+      await rpc("sh_admin_add_record", { p_user: folder.id, p_kind: kind, p_body: body });
+      setBody("");
+      const rows = await rpc<ChartNote[]>("sh_admin_records", { p_user: folder.id });
+      setNotes(Array.isArray(rows) ? rows : []);
+      toast("Saved on the chart");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not save the note");
+    }
+  }
+
+  const tabs = [
+    { id: "info" as const, label: "Information" },
+    { id: "chart" as const, label: "Medical history" },
+    { id: "codes" as const, label: "Codes" },
+    { id: "visits" as const, label: "Visits" },
+    { id: "wallet" as const, label: "Wallet" },
+  ];
+
+  return (
+    <section className="grid gap-4">
+      <div>
+        <h1 className="text-3xl">Patients</h1>
+        <p className="mt-2 text-sm text-muted">
+          Search by name, email, phone, funding account, or Care Quota code. Open a folder, then use the tabs for the file, the chart, and the codes.
+        </p>
+      </div>
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void search();
+        }}
+      >
+        <input value={q} onChange={(e) => setQ(e.target.value)} className="flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 text-sm" placeholder="Search" />
+        <button type="submit" className="btn-press rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg">Search</button>
+      </form>
+      {busy ? <HeartbeatLoader label="Finding members" /> : null}
+      <ul>
+        {list.map((p) => (
+          <li key={p.id} className="border-b border-border">
+            <button type="button" className="flex w-full items-center justify-between gap-3 py-3 text-left" onClick={() => void open(p.id)}>
+              <span>
+                <span className="block font-semibold">{p.member}</span>
+                <span className="text-xs text-muted">{p.email || p.phone || "No contact yet"}</span>
+              </span>
+              <span className="text-xs text-muted">{p.tier} · {formatHealth(Number(p.balance))}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {folder ? (
+        <div className="grid gap-4 border-t border-border pt-4 text-sm">
+          <h2 className="text-2xl">{folder.member}</h2>
+          <div role="tablist" aria-label="Patient folder" className="flex gap-1 overflow-x-auto border-b border-border">
+            {tabs.map((item) => {
+              const on = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  onClick={() => setTab(item.id)}
+                  className={`relative min-h-10 shrink-0 px-3 text-sm font-semibold ${on ? "text-primary" : "text-muted"}`}
+                >
+                  {item.label}
+                  {on ? <span className="tab-mark" /> : null}
+                </button>
+              );
+            })}
+          </div>
+          {tab === "info" ? (
+            <div key="info" className="tab-in grid gap-1">
+              <p className="text-muted">{folder.email} · {folder.phone || "no phone"} · {folder.username || "no username"}</p>
+              <p>Plan {folder.tier || "none"} · quota left {folder.quota ?? "none"}% {folder.expires ? `· plan ends ${when(folder.expires)}` : ""}</p>
+              <p>{[folder.gender, folder.dob, folder.nationality, folder.state, folder.address].filter(Boolean).join(" · ") || "Profile still thin"}</p>
+              <p>Blood {folder.blood_group || "unknown"} · genotype {folder.genotype || "unknown"}</p>
+              <p>Next of kin {folder.kin || "not set"} {folder.kin_phone || ""}</p>
+            </div>
+          ) : null}
+          {tab === "chart" ? (
+            <div key="chart" className="tab-in grid gap-3">
+              <p className="text-muted">What the clinician writes while the person is under care. Members do not see this chart.</p>
+              <form className="grid gap-2" onSubmit={saveNote}>
+                <select value={kind} onChange={(e) => setKind(e.target.value)} className="rounded-xl border border-border bg-bg px-3 py-2 text-sm">
+                  {CHART_KINDS.map((item) => (
+                    <option key={item.id} value={item.id}>{item.label}</option>
+                  ))}
+                </select>
+                <textarea
+                  required
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  rows={4}
+                  placeholder="Sickness, medicine given, progress, or the next visit"
+                  className="rounded-xl border border-border bg-bg px-3 py-2 text-sm"
+                />
+                <button type="submit" className="btn-press w-fit text-sm font-semibold text-primary">Save on the chart</button>
+              </form>
+              {notes.length === 0 ? <p className="text-muted">No clinical notes yet.</p> : null}
+              {notes.map((note) => (
+                <p key={note.id}>
+                  <span className="font-semibold">{CHART_KINDS.find((k) => k.id === note.kind)?.label || note.kind}</span>
+                  <span className="text-muted"> · {when(note.at)} · {note.author || "Desk"}</span>
+                  <span className="mt-1 block whitespace-pre-wrap">{note.body}</span>
+                </p>
+              ))}
+            </div>
+          ) : null}
+          {tab === "codes" ? (
+            <div key="codes" className="tab-in grid gap-1">
+              {(folder.codes || []).length === 0 ? <p className="text-muted">No codes.</p> : null}
+              {(folder.codes || []).map((c) => (
+                <p key={c.code}>{c.code} · {c.remaining}/{c.allocated}% · {c.status} · {when(c.issued_at)}</p>
+              ))}
+            </div>
+          ) : null}
+          {tab === "visits" ? (
+            <div key="visits" className="tab-in grid gap-1">
+              {(folder.visits || []).length === 0 ? <p className="text-muted">No visits.</p> : null}
+              {(folder.visits || []).map((v, i) => (
+                <p key={`${v.when}-${i}`}>{v.kind} · {when(v.when)} · {v.minutes} min · {v.status} · {v.notes || ""}</p>
+              ))}
+            </div>
+          ) : null}
+          {tab === "wallet" ? (
+            <div key="wallet" className="tab-in grid gap-1">
+              <p>Wallet {money(folder.balance)} · account {folder.account_number}</p>
+              <p>Bank {folder.bank_name || "not set"} · {folder.bank_account_name || ""} · {folder.bank_account || ""}</p>
+              {(folder.tx || []).map((t, i) => (
+                <p key={`${t.at}-${i}`} className="text-muted">{when(t.at)} · {t.kind} · {t.amount} · {t.note}</p>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+
 function RolesPane({ superAdmin }: { superAdmin: boolean }) {
   const { toast } = useToast();
   const [data, setData] = useState<RolesPayload | null>(null);
