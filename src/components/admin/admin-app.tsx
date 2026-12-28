@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { HeartbeatLoader } from "@/components/heartbeat-loader";
 import { PasswordField } from "@/components/password-field";
@@ -37,7 +37,7 @@ export function AdminApp() {
   const [qr, setQr] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function applyStatus(next: AdminStatus, enrolledSecret?: string) {
+  const applyStatus = useCallback(async (next: AdminStatus, enrolledSecret?: string) => {
     setStatus(next);
     if (!next.allowed) {
       setPhase("blocked");
@@ -66,7 +66,7 @@ export function AdminApp() {
       return;
     }
     setPhase("desk");
-  }
+  }, []);
 
   useEffect(() => {
     const supabase = createClient();
@@ -219,7 +219,7 @@ export function AdminApp() {
       }
     }, 15_000);
     return () => window.clearInterval(timer);
-  }, [phase, status?.super]);
+  }, [phase, status?.super, applyStatus]);
 
   async function signOut() {
     const supabase = createClient();
