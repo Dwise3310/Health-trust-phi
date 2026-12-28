@@ -2,7 +2,7 @@
 
 import { createPortal } from "react-dom";
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { HeartbeatLoader } from "@/components/heartbeat-loader";
 import { StatusChip, statusTone } from "@/components/ui";
