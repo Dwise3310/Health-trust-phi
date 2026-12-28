@@ -316,7 +316,7 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
     if (!canSee(status, nav.find((item) => item.id === section)?.perm || "")) {
       setSection(firstAllowed);
     }
-  }, [status, section, firstAllowed]);
+  }, [status, section, firstAllowed, nav]);
 
   return (
     <div className="mx-auto grid max-w-6xl gap-6 px-4 py-6 lg:grid-cols-[200px_minmax(0,1fr)]">
