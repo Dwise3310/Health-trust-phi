@@ -54,7 +54,7 @@ function rows(record: FinancialRecord) {
     ["Bank", record.bank_name || "-"],
     ["Account name", record.bank_account_name || "-"],
     ["Bank account number", record.bank_account || "-"],
-    ["Wallet transaction", record.transaction_id || "-"],
+    ["Wallet transaction ID (internal)", record.transaction_id || "-"],
     ["Created", timestamp(record.created_at)],
     ["Handled", timestamp(record.handled_at)],
     ["Handled by", record.handled_by || "-"],
@@ -121,7 +121,7 @@ export async function downloadFinancialRecord(
   const { jsPDF } = await import("jspdf");
   const contentRows = rows(record);
   const lineRows = contentRows.map(([label, value]) => {
-    const lines = String(value || "-").match(/.{1,34}(?:\\s|$)|.{1,34}/g) || ["-"];
+    const lines = String(value || "-").match(/.{1,34}(?:\s|$)|.{1,34}/g) || ["-"];
     return { label, value: String(value || "-"), lines };
   });
   const height = Math.max(220, 52 + lineRows.reduce((sum, row) => sum + Math.max(7, row.lines.length * 4.5 + 2), 0) + 48);
