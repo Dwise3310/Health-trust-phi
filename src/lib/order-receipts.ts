@@ -90,7 +90,7 @@ function metadataRows(receipt: PharmacyReceipt) {
   const rows: Array<[string, string]> = [
     ["Date", dateLabel(receipt.createdAt)],
     ["Member", receipt.memberName || "Sure Health member"],
-  );
+  ];
   if (receipt.memberEmail) rows.push(["Email", receipt.memberEmail]);
   if (receipt.memberPhone) rows.push(["Phone", receipt.memberPhone]);
   rows.push(["Fulfilment", receipt.fulfilment === "delivery" ? "Delivery" : "Hospital pickup"]);
