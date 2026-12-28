@@ -25,13 +25,42 @@ export function NotificationBell() {
   }, []);
 
   useEffect(() => {
+    const supabase = createClient();
+    if (!supabase) return;
+
+    let active = true;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 30_000);
+    void supabase.auth.getUser().then(({ data }) => {
+      const userId = data.user?.id;
+      if (!active || !userId) return;
+
+      channel = supabase
+        .channel(`member-notifications:${userId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "notifications",
+            filter: `user_id=eq.${userId}`,
+          },
+          () => void refresh(),
+        )
+        .subscribe();
+    });
+
+    // Keep a low-frequency fallback in case the realtime connection drops.
+    const timer = window.setInterval(() => void refresh(), 60_000);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
+
     return () => {
+      active = false;
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
+      if (channel) void supabase.removeChannel(channel);
     };
   }, [refresh]);
 
