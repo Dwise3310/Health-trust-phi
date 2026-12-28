@@ -334,6 +334,10 @@ begin
     start_time=excluded.start_time,end_time=excluded.end_time,
     weekdays=excluded.weekdays,updated_by=excluded.updated_by,updated_at=now();
 
+  update public.staff_security
+  set verified_until=null,verified_shift_day=null
+  where user_id in (select user_id from public.staff_assignments);
+
   perform public.sh_admin_audit('work_schedule_updated',
     case when p_enabled then tz || ' · ' || p_start_time::text || '–' || p_end_time::text
     else 'Automatic staff time restriction disabled' end);
