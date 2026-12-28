@@ -60,7 +60,7 @@ function rows(record: FinancialRecord) {
     ["Handled by", record.handled_by || "-"],
     ["Details", record.detail || "-"],
     ["Admin note", record.note || "-"],
-    ["Internal reference", record.ref_id || String(record.internal_id)],
+
   ] as Array<[string, string]>;
 }
 
