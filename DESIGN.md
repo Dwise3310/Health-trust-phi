@@ -38,7 +38,9 @@ These are existing project decisions, not newly proposed styling:
 - Each line contains a product description, quantity, unit price and line amount.
 - The member order card is a compact summary which expands to the full details.
 - Reception can look up an order by number or scan its QR code.
-- Receipt documents use a compact receipt hierarchy: invoice/order number and real wallet transaction reference when linked; member and fulfilment details; item table with **QTY / DESCRIPTION / PRICE / AMOUNT**; subtotal; actual rebate/discount; total; payment method; QR and order number.
+- Member and reception print/download actions use the same A4 **Desk Record** format: hospital letterhead and printed/reference details; a two-column order metadata block; then a true four-column item table with **QTY / DESCRIPTION / PRICE / AMOUNT**.
+- Table descriptions wrap naturally. Quantity stays left-aligned; unit prices and line amounts are right-aligned with tabular numerals.
+- The receipt includes subtotal, actual rebate/discount, total, the Health wallet amount and its NGN equivalent, and the unchanged order QR code.
 - Pharmacy prices and line totals are stored in Health. Receipts show the NGN equivalent using the configured `HEALTH_TO_NAIRA` rate, and separately state the Health wallet amount debited.
 - Never fabricate a transaction ID or a rebate. Omit an unlinked transaction reference; show zero rebates when no discount was applied.
 - The QR payload is the exact order number. Keep a quiet zone and enough physical pixels for scanners. Reception supports camera scan, QR-image upload and order-number entry for handheld scanners.
@@ -55,3 +57,13 @@ Before shipping a visual change:
 6. Verify desktop and mobile layouts and both themes.
 7. Run lint/type checks and the production build.
 8. State exactly what was tested and what remains unverified.
+
+
+## Member dashboard and support
+
+- The member home is an account overview, not a marketing dashboard. It shows the active plan and Care Quota, wallet balance and funding account, next appointment and confirmation status, latest pharmacy order, active family codes, patient-file completeness, recent wallet activity and mission progress.
+- Dashboard context must come from the signed-in member's own data under RLS. Do not invent activity, performance metrics, account readiness or clinical information.
+- Blood group and genotype are optional patient-file details. The dashboard may remind members to add them when known, but must never encourage guessing.
+- Public `/contact` is a contact directory only. It lists confirmed hospital/platform email channels, the sponsor name and location information only to the level verified by the hospital. It is not a public chat or reply-history page.
+- Signed-in members send account-specific enquiries from `/dashboard/support`. Admin replies are delivered through the member Notifications centre; do not display a public enquiry inbox or reply thread.
+- Keep the member's contact form, contact channels and notification preferences distinct: messages are private account requests, contact emails are public channels, and replies are notifications.

@@ -18,6 +18,8 @@ export type PharmacyReceipt = {
   memberName?: string | null;
   memberEmail?: string | null;
   memberPhone?: string | null;
+  memberTier?: string | null;
+  deliveryPhone?: string | null;
   deliveryAddress?: string | null;
   deliveryState?: string | null;
   deliveryLandmark?: string | null;
@@ -27,27 +29,47 @@ export type PharmacyReceipt = {
   items: PharmacyReceiptItem[];
 };
 
+type ReceiptTotals = {
+  subtotalHealth: number;
+  rebateHealth: number;
+  itemCount: number;
+};
+
+const PAGE = { width: 210, height: 297, left: 16, right: 194 };
+
+function numeric(value: number) {
+  return Number.isFinite(Number(value)) ? Number(value) : 0;
+}
+
+function formatNumber(value: number) {
+  return new Intl.NumberFormat("en-NG", {
+    maximumFractionDigits: 2,
+    minimumFractionDigits: Number.isInteger(numeric(value)) ? 0 : 2,
+  }).format(numeric(value));
+}
+
 function moneyInNaira(health: number) {
-  const naira = Math.max(0, Number(health) || 0) * HEALTH_TO_NAIRA;
+  const naira = Math.max(0, numeric(health)) * HEALTH_TO_NAIRA;
   return `₦${new Intl.NumberFormat("en-NG", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(naira)}`;
 }
 
-function moneyInHealth(health: number) {
-  return `${new Intl.NumberFormat("en-NG", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Number(health) || 0)} Health`;
-}
-
 function moneyInNairaPdf(health: number) {
-  const naira = Math.max(0, Number(health) || 0) * HEALTH_TO_NAIRA;
+  const naira = Math.max(0, numeric(health)) * HEALTH_TO_NAIRA;
   return `NGN ${new Intl.NumberFormat("en-NG", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(naira)}`;
+}
+
+function moneyInHealth(health: number) {
+  return `${formatNumber(health)} Health`;
+}
+
+function combinedTotal(health: number) {
+  return `${moneyInHealth(health)} (${moneyInNaira(health)})`;
 }
 
 function dateLabel(value: string) {
@@ -62,6 +84,10 @@ function dateLabel(value: string) {
   });
 }
 
+function printedAt() {
+  return dateLabel(new Date().toISOString());
+}
+
 function escapeHtml(value: unknown) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -71,162 +97,246 @@ function escapeHtml(value: unknown) {
     .replace(/'/g, "&#39;");
 }
 
-function receiptTotals(receipt: PharmacyReceipt) {
+function receiptTotals(receipt: PharmacyReceipt): ReceiptTotals {
   const subtotalHealth = receipt.items.reduce(
-    (sum, item) => sum + Math.max(0, Number(item.lineTotalHealth) || 0),
+    (sum, item) => sum + Math.max(0, numeric(item.lineTotalHealth)),
     0,
   );
   return {
     subtotalHealth,
-    discountHealth: Math.max(0, subtotalHealth - Number(receipt.totalHealth || 0)),
+    rebateHealth: Math.max(0, subtotalHealth - numeric(receipt.totalHealth)),
     itemCount: receipt.items.reduce(
-      (sum, item) => sum + Math.max(0, Number(item.quantity) || 0),
+      (sum, item) => sum + Math.max(0, numeric(item.quantity)),
       0,
     ),
   };
 }
 
 function metadataRows(receipt: PharmacyReceipt) {
-  const rows: Array<[string, string]> = [
-    ["Date", dateLabel(receipt.createdAt)],
+  const address = receipt.deliveryAddress || "-";
+  const locality = [receipt.deliveryState, receipt.deliveryLandmark].filter(Boolean).join(" / ") || "-";
+  const courier = [receipt.courier, receipt.trackingReference].filter(Boolean).join(" / ") || "-";
+
+  return [
+    ["Order number", receipt.orderNumber],
     ["Member", receipt.memberName || "Sure Health member"],
-  ];
-  if (receipt.memberEmail) rows.push(["Email", receipt.memberEmail]);
-  if (receipt.memberPhone) rows.push(["Phone", receipt.memberPhone]);
-  rows.push(["Fulfilment", receipt.fulfilment === "delivery" ? "Delivery" : "Hospital pickup"]);
-  if (receipt.fulfilment === "delivery") {
-    if (receipt.deliveryAddress) rows.push(["Address", receipt.deliveryAddress]);
-    if (receipt.deliveryLandmark) rows.push(["Landmark", receipt.deliveryLandmark]);
-    if (receipt.deliveryState) rows.push(["State", receipt.deliveryState]);
-  }
-  if (receipt.courier) rows.push(["Courier", receipt.courier]);
-  if (receipt.trackingReference) rows.push(["Waybill", receipt.trackingReference]);
-  if (receipt.status) rows.push(["Order status", receipt.status]);
-  return rows;
+    ["Email", receipt.memberEmail || "-"],
+    ["Phone", receipt.memberPhone || "-"],
+    ["Plan", receipt.memberTier ? receipt.memberTier[0].toUpperCase() + receipt.memberTier.slice(1) : "-"],
+    ["Placed", dateLabel(receipt.createdAt)],
+    ["Fulfilment", receipt.fulfilment === "delivery" ? "Delivery" : "Hospital pickup"],
+    ["Status", receipt.status || "Paid"],
+    ["Total", combinedTotal(receipt.totalHealth)],
+    ["Delivery phone", receipt.fulfilment === "delivery" ? receipt.deliveryPhone || "-" : "-"],
+    ["Delivery address", receipt.fulfilment === "delivery" ? address : "-"],
+    ["State / landmark", receipt.fulfilment === "delivery" ? locality : "-"],
+    ["Courier / waybill", courier],
+    ["Member note", receipt.note || "-"],
+  ] as Array<[string, string]>;
 }
 
-/**
- * Opens a compact 80mm pharmacy receipt for the browser's print dialogue.
- * Call synchronously from a user click so popup blockers can recognize it.
- */
-export function printPharmacyReceipt(receipt: PharmacyReceipt, qrDataUrl?: string | null) {
-  const popup = window.open("", "_blank", "popup,width=440,height=900");
-  if (!popup) return false;
+function verifiedHospitalPhone() {
+  const phone = HOSPITAL.phone?.trim();
+  if (!phone || /0{4,}/.test(phone.replace(/\D/g, ""))) return null;
+  return phone;
+}
 
-  popup.opener = null;
+function letterheadHtml(receipt: PharmacyReceipt) {
+  const phone = verifiedHospitalPhone();
+  const address = HOSPITAL.address;
+  const reference = receipt.transactionId
+    ? `<p class="reference">Ref ${escapeHtml(receipt.transactionId)}</p>`
+    : `<p class="reference">Transaction reference not linked</p>`;
 
-  const totals = receiptTotals(receipt);
-  const items = receipt.items.map((item) => `
+  return `
+    <header class="letterhead">
+      <div class="hospital-block">
+        <p class="brand">SURE HEALTH</p>
+        <h1>${escapeHtml(HOSPITAL.name)}</h1>
+        <p class="hospital-address">${escapeHtml(address)}</p>
+        ${phone ? `<p>Phone ${escapeHtml(phone)}</p>` : ""}
+        <p>${escapeHtml(HOSPITAL.email)}</p>
+      </div>
+      <div class="record-block">
+        <p class="record-title">DESK RECORD</p>
+        ${reference}
+        <p>Printed ${escapeHtml(printedAt())}</p>
+      </div>
+    </header>
+    <h2 class="order-heading">Pharmacy order ${escapeHtml(receipt.orderNumber)}</h2>
+  `;
+}
+
+function itemTableHtml(items: PharmacyReceiptItem[]) {
+  const rows = items.map((item) => `
     <tr>
-      <td class="qty">${escapeHtml(item.quantity)}</td>
+      <td class="qty">${escapeHtml(formatNumber(item.quantity))}</td>
       <td class="description">${escapeHtml(item.name)}</td>
       <td class="price">${escapeHtml(moneyInNaira(item.unitPriceHealth))}</td>
       <td class="amount">${escapeHtml(moneyInNaira(item.lineTotalHealth))}</td>
     </tr>
   `).join("");
 
-  const meta = metadataRows(receipt).map(([label, value]) => `
-    <div class="meta-row">
-      <span class="meta-label">${escapeHtml(label)}</span>
-      <span class="meta-value">${escapeHtml(value)}</span>
-    </div>
-  `).join("");
+  return `
+    <table class="items-table" aria-label="Pharmacy order items">
+      <colgroup>
+        <col class="qty-col" />
+        <col class="description-col" />
+        <col class="price-col" />
+        <col class="amount-col" />
+      </colgroup>
+      <thead>
+        <tr><th>QTY</th><th>DESCRIPTION</th><th>PRICE</th><th>AMOUNT</th></tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+}
 
-  const qr = qrDataUrl ? `
-    <section class="qr-block">
-      <img src="${qrDataUrl}" width="512" height="512" alt="QR code for order ${escapeHtml(receipt.orderNumber)}" />
-      <p>Scan this code at reception</p>
-      <strong>${escapeHtml(receipt.orderNumber)}</strong>
+function metadataHtml(receipt: PharmacyReceipt) {
+  return `
+    <table class="meta-table" aria-label="Order details">
+      <tbody>
+        ${metadataRows(receipt).map(([label, value]) => `
+          <tr>
+            <th scope="row">${escapeHtml(label)}</th>
+            <td>${escapeHtml(value)}</td>
+          </tr>
+        `).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+function totalsHtml(receipt: PharmacyReceipt, totals: ReceiptTotals) {
+  return `
+    <section class="totals" aria-label="Payment summary">
+      <div class="total-row"><span>Subtotal</span><strong>${escapeHtml(moneyInNaira(totals.subtotalHealth))}</strong></div>
+      <div class="total-row"><span>Rebates</span><strong>${escapeHtml(moneyInNaira(totals.rebateHealth))}</strong></div>
+      <div class="total-row grand-total"><span>Total</span><strong>${escapeHtml(moneyInNaira(receipt.totalHealth))}</strong></div>
+      <p class="payment-method">Paid with Health wallet: ${escapeHtml(combinedTotal(receipt.totalHealth))}</p>
+      <p class="item-count">${escapeHtml(formatNumber(totals.itemCount))} item(s) · Payment received</p>
     </section>
-  ` : "";
+  `;
+}
 
+function qrHtml(receipt: PharmacyReceipt, qrDataUrl?: string | null) {
+  if (!qrDataUrl) return "";
+  return `
+    <section class="qr-section">
+      <img src="${qrDataUrl}" width="512" height="512" alt="Order QR code for ${escapeHtml(receipt.orderNumber)}" />
+      <div>
+        <p>Scan at reception</p>
+        <strong>${escapeHtml(receipt.orderNumber)}</strong>
+      </div>
+    </section>
+  `;
+}
+
+function printStyles() {
+  return `
+    * { box-sizing: border-box; }
+    @page { size: A4; margin: 13mm; }
+    html, body { margin: 0; padding: 0; background: #fff; color: #2a2318; }
+    body {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 12px;
+      line-height: 1.42;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .record { width: 100%; max-width: 184mm; margin: 0 auto; }
+    .letterhead {
+      display: grid;
+      grid-template-columns: minmax(0,1fr) minmax(54mm,auto);
+      align-items: start;
+      gap: 12mm;
+      border-bottom: 2px solid #2a2318;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    .brand { margin: 0 0 3px; font-size: 10px; }
+    .hospital-block h1 { margin: 0; font-size: 20px; font-weight: 500; line-height: 1.2; }
+    .hospital-block p { margin: 2px 0 0; }
+    .hospital-address { max-width: 112mm; margin-top: 6px !important; }
+    .record-block { text-align: right; font-size: 11px; }
+    .record-block p { margin: 2px 0 0; }
+    .record-title { font-size: 10px; letter-spacing: .06em; }
+    .order-heading { font-size: 17px; font-weight: 500; margin: 0 0 8px; }
+    .meta-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+    .meta-table th { width: 32%; text-align: left; font-weight: 400; padding: 3px 14px 3px 0; vertical-align: top; }
+    .meta-table td { width: 68%; text-align: left; font-weight: 400; padding: 3px 0; vertical-align: top; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    .items-table { width: 100%; margin-top: 13px; border-collapse: collapse; table-layout: fixed; font-size: 11.5px; }
+    .items-table .qty-col { width: 9%; }
+    .items-table .description-col { width: 45%; }
+    .items-table .price-col { width: 23%; }
+    .items-table .amount-col { width: 23%; }
+    .items-table thead th { padding: 7px 6px 7px 0; border-top: 1px solid #2a2318; border-bottom: 1px solid #2a2318; font-size: 10px; font-weight: 600; }
+    .items-table thead th:first-child, .items-table thead th:nth-child(2) { text-align: left; }
+    .items-table thead th:nth-child(n+3) { text-align: right; }
+    .items-table tbody td { border-bottom: 1px solid #e4d5c0; padding: 7px 6px 7px 0; vertical-align: top; }
+    .items-table td.qty { text-align: left; }
+    .items-table td.description { text-align: left; padding-right: 12px; overflow-wrap: anywhere; }
+    .items-table td.price, .items-table td.amount { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .totals { width: min(100%, 88mm); margin: 13px 0 0 auto; }
+    .total-row { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; }
+    .total-row strong { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .grand-total { margin-top: 3px; padding-top: 7px; border-top: 1px solid #2a2318; font-size: 16px; font-weight: 700; }
+    .payment-method, .item-count { margin: 5px 0 0; text-align: right; font-size: 11px; }
+    .qr-section { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 16px; page-break-inside: avoid; }
+    .qr-section img { width: 34mm; height: 34mm; object-fit: contain; image-rendering: pixelated; }
+    .qr-section p { margin: 0 0 4px; font-size: 11px; }
+    .qr-section strong { font-family: "Courier New", monospace; font-size: 11px; }
+    .member-note { margin-top: 12px; border-top: 1px solid #e4d5c0; padding-top: 7px; overflow-wrap: anywhere; }
+    tr, .total-row { break-inside: avoid; }
+    @media screen {
+      body { background: #f5f1ea; padding: 18px; }
+      .record { background: #fff; max-width: 210mm; min-height: 297mm; padding: 13mm; box-shadow: 0 1px 5px rgba(0,0,0,.12); }
+    }
+    @media print {
+      .record { max-width: none; padding: 0; }
+      body { font-size: 11pt; }
+    }
+    @media (max-width: 640px) {
+      body { padding: 8px; }
+      .record { min-height: auto; padding: 18px 14px; }
+      .letterhead { grid-template-columns: minmax(0,1fr); gap: 8px; }
+      .record-block { text-align: left; }
+      .items-table { font-size: 10px; }
+      .items-table thead th { font-size: 9px; }
+      .items-table td.price, .items-table td.amount { font-size: 9px; }
+      .meta-table th { width: 36%; }
+      .meta-table td { width: 64%; }
+    }
+  `;
+}
+
+/**
+ * Opens an A4 desk record using the hospital's existing letterhead.
+ * The QR is supplied by the existing QR generator and remains unchanged.
+ */
+export function printPharmacyReceipt(receipt: PharmacyReceipt, qrDataUrl?: string | null) {
+  const popup = window.open("", "_blank", "popup,width=980,height=1200");
+  if (!popup) return false;
+  popup.opener = null;
+
+  const totals = receiptTotals(receipt);
   const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pharmacy receipt ${escapeHtml(receipt.orderNumber)}</title>
-  <style>
-    * { box-sizing: border-box; }
-    @page { size: 80mm auto; margin: 4mm; }
-    html, body { margin: 0; padding: 0; background: #fff; color: #171717; }
-    body {
-      width: 72mm;
-      margin: 0 auto;
-      font: 11px/1.35 Arial, Helvetica, sans-serif;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    .receipt { width: 100%; padding: 2mm 0 4mm; }
-    .brand { text-align: center; padding-bottom: 3mm; border-bottom: 1px dashed #555; }
-    .brand-name { margin: 0; font-size: 15px; font-weight: 700; }
-    .hospital { margin: 2px 0 0; font-size: 10px; }
-    .receipt-title { margin: 3mm 0 2mm; text-align: center; font-size: 12px; font-weight: 700; letter-spacing: .04em; }
-    .reference-line { display: flex; justify-content: space-between; gap: 3mm; padding: 2mm 0 3mm; border-bottom: 1px dashed #777; font-size: 9px; font-weight: 700; }
-    .reference-line span { min-width: 0; overflow-wrap: anywhere; }
-    .meta { padding: 2mm 0 3mm; border-bottom: 1px dashed #777; }
-    .meta-row { display: flex; justify-content: space-between; gap: 3mm; margin: 1mm 0; align-items: flex-start; }
-    .meta-label { flex: 0 0 20mm; color: #555; }
-    .meta-value { flex: 1; text-align: right; overflow-wrap: anywhere; font-weight: 600; }
-    table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 3mm; font-size: 9px; }
-    col.qty { width: 8%; }
-    col.description { width: 38%; }
-    col.price { width: 25%; }
-    col.amount { width: 29%; }
-    thead th { padding: 1.5mm 0; border-bottom: 1px solid #222; font-size: 8px; text-align: right; }
-    thead th:first-child, thead th:nth-child(2) { text-align: left; }
-    tbody td { padding: 2mm 0; border-bottom: 1px dotted #bbb; vertical-align: top; }
-    td.qty { text-align: left; padding-right: 1mm; }
-    td.description { text-align: left; padding-right: 1.5mm; overflow-wrap: anywhere; }
-    td.price, td.amount { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .totals { margin-top: 3mm; padding-top: 2mm; border-top: 1px dashed #555; }
-    .total-row { display: flex; justify-content: space-between; gap: 4mm; margin: 1.5mm 0; }
-    .total-row strong { font-variant-numeric: tabular-nums; }
-    .grand-total { margin-top: 2mm; padding-top: 2mm; border-top: 1px solid #222; font-size: 14px; font-weight: 700; }
-    .payment { margin-top: 2mm; text-align: center; font-size: 9px; color: #444; }
-    .qr-block { margin: 5mm auto 0; padding-top: 3mm; border-top: 1px dashed #777; text-align: center; }
-    .qr-block img { display: block; width: 38mm; height: 38mm; margin: 0 auto 2mm; image-rendering: pixelated; }
-    .qr-block p { margin: 0 0 1mm; color: #555; font-size: 9px; }
-    .qr-block strong { font-family: "Courier New", monospace; font-size: 10px; }
-    .note { margin-top: 4mm; padding-top: 2mm; border-top: 1px dashed #aaa; font-size: 9px; text-align: center; }
-    @media screen {
-      body { padding: 8mm 0; }
-      .receipt { padding: 5mm; border: 1px solid #ddd; }
-    }
-    @media print {
-      body { width: 72mm; }
-      .receipt { padding: 0; }
-      tr, .meta-row, .totals { break-inside: avoid; }
-    }
-  </style>
+  <title>Desk record ${escapeHtml(receipt.orderNumber)}</title>
+  <style>${printStyles()}</style>
 </head>
 <body>
-  <main class="receipt">
-    <header class="brand">
-      <p class="brand-name">${escapeHtml(HOSPITAL.program)}</p>
-      <p class="hospital">${escapeHtml(HOSPITAL.name)}</p>
-    </header>
-    <h1 class="receipt-title">PHARMACY RECEIPT</h1>
-    <div class="reference-line">
-      <span>INVOICE: ${escapeHtml(receipt.orderNumber)}</span>
-      ${receipt.transactionId ? `<span>TRANS ID: ${escapeHtml(receipt.transactionId)}</span>` : ""}
-    </div>
-    <section class="meta">${meta}</section>
-    <table aria-label="Pharmacy order items">
-      <colgroup><col class="qty" /><col class="description" /><col class="price" /><col class="amount" /></colgroup>
-      <thead><tr><th>QTY</th><th>DESCRIPTION</th><th>PRICE</th><th>AMOUNT</th></tr></thead>
-      <tbody>${items}</tbody>
-    </table>
-    <section class="totals">
-      <div class="total-row"><span>Subtotal</span><strong>${escapeHtml(moneyInNaira(totals.subtotalHealth))}</strong></div>
-      <div class="total-row"><span>Rebates</span><strong>${escapeHtml(moneyInNaira(totals.discountHealth))}</strong></div>
-      <div class="total-row grand-total"><span>Total</span><strong>${escapeHtml(moneyInNaira(receipt.totalHealth))}</strong></div>
-      <p class="payment">Paid with Health wallet · ${escapeHtml(moneyInHealth(receipt.totalHealth))}</p>
-      <p class="payment">${totals.itemCount} item(s) · Payment received</p>
-    </section>
-    ${qr}
-    ${receipt.note ? `<p class="note">Member note: ${escapeHtml(receipt.note)}</p>` : ""}
-    <p class="note">Keep this receipt. Present the order number or QR code at reception.</p>
+  <main class="record">
+    ${letterheadHtml(receipt)}
+    ${metadataHtml(receipt)}
+    ${itemTableHtml(receipt.items)}
+    ${totalsHtml(receipt, totals)}
+    ${qrHtml(receipt, qrDataUrl)}
+    ${receipt.note ? `<p class="member-note"><strong>Member note:</strong> ${escapeHtml(receipt.note)}</p>` : ""}
   </main>
   <script>
     window.addEventListener("load", function () {
@@ -243,8 +353,8 @@ export function printPharmacyReceipt(receipt: PharmacyReceipt, qrDataUrl?: strin
 }
 
 /**
- * Downloads a narrow receipt PDF with genuine aligned columns and a scannable
- * order QR, rather than a text dump of table cells.
+ * Downloads an A4 PDF desk record with a label/value metadata block and a
+ * true four-column receipt table. Numeric columns are consistently right-aligned.
  */
 export async function downloadPharmacyReceipt(
   receipt: PharmacyReceipt,
@@ -252,155 +362,175 @@ export async function downloadPharmacyReceipt(
   qrDataUrl?: string | null,
 ) {
   const { jsPDF } = await import("jspdf");
-  const width = 80;
-  const left = 4;
-  const right = 76;
-  const measure = new jsPDF({ unit: "mm", format: [width, 500] });
-  const descriptionWidth = 28;
-  const preparedItems = receipt.items.map((item) => {
-    const nameLines = measure.splitTextToSize(item.name, descriptionWidth) as string[];
-    const rowHeight = Math.max(5, nameLines.length * 4.1) + 2.5;
-    return { ...item, nameLines, rowHeight };
-  });
-
-  const meta = metadataRows(receipt).map(([label, value]) => {
-    const lines = measure.splitTextToSize(`${label}: ${value}`, 70) as string[];
-    return { lines, height: Math.max(4.5, lines.length * 4.1) + 1.2 };
-  });
+  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
+  const left = PAGE.left;
+  const right = PAGE.right;
+  const contentWidth = right - left;
   const totals = receiptTotals(receipt);
-  const estimatedHeight =
-    24 +
-    meta.reduce((sum, row) => sum + row.height, 0) +
-    16 +
-    preparedItems.reduce((sum, item) => sum + item.rowHeight, 0) +
-    35 +
-    (qrDataUrl ? 42 : 0) +
-    (receipt.note ? 10 : 0) +
-    10;
+  let y = 16;
 
-  const pageHeight = Math.max(145, Math.ceil(estimatedHeight));
-  const doc = new jsPDF({ unit: "mm", format: [width, pageHeight], compress: true });
-  let y = 8;
+  const line = (thickness = 0.25) => {
+    doc.setDrawColor(42, 35, 24);
+    doc.setLineWidth(thickness);
+    doc.line(left, y, right, y);
+  };
 
-  const hospitalLines = doc.splitTextToSize(HOSPITAL.name, 70) as string[];
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
-  doc.text(HOSPITAL.program, width / 2, y, { align: "center" });
-  y += 5;
+  const ensureSpace = (height: number, repeatTableHeader = false) => {
+    if (y + height > 276) {
+      doc.addPage();
+      y = 18;
+      doc.setFont("times", "normal");
+      doc.setFontSize(10);
+      doc.text(`Pharmacy order ${receipt.orderNumber} (continued)`, left, y);
+      y += 6;
+      line();
+      y += 7;
+      if (repeatTableHeader) drawTableHeader();
+    }
+  };
+
+  const drawTableHeader = () => {
+    doc.setFont("times", "bold");
+    doc.setFontSize(9);
+    doc.text("QTY", left, y);
+    doc.text("DESCRIPTION", left + 15, y);
+    doc.text("PRICE", right - 41, y, { align: "right" });
+    doc.text("AMOUNT", right, y, { align: "right" });
+    y += 3;
+    doc.setDrawColor(42, 35, 24);
+    doc.setLineWidth(0.25);
+    doc.line(left, y, right, y);
+    y += 5;
+    doc.setFont("times", "normal");
+    doc.setFontSize(9);
+  };
+
+  const brand = "SURE HEALTH";
+  doc.setFont("times", "normal");
   doc.setFontSize(9);
-  doc.text(hospitalLines, width / 2, y, { align: "center" });
-  y += hospitalLines.length * 4.1 + 3;
-  doc.setDrawColor(45, 45, 45);
-  doc.setLineWidth(0.25);
-  doc.line(left, y, right, y);
-  y += 5;
+  doc.text(brand, left, y);
+  doc.setFontSize(9);
+  doc.text("DESK RECORD", right, y, { align: "right" });
+  y += 6;
 
-  doc.setFont("helvetica", "bold");
+  const hospitalLines = doc.splitTextToSize(HOSPITAL.name, 112) as string[];
+  doc.setFontSize(16);
+  doc.text(hospitalLines, left, y);
+  doc.setFontSize(9);
+  const phone = verifiedHospitalPhone();
+  const headerDetails = [
+    HOSPITAL.address,
+    ...(phone ? [`Phone ${phone}`] : []),
+    HOSPITAL.email,
+  ];
+  y += hospitalLines.length * 6 + 1;
+  for (const detail of headerDetails) {
+    const wrapped = doc.splitTextToSize(detail, 116) as string[];
+    doc.text(wrapped, left, y);
+    y += wrapped.length * 4.2;
+  }
+
+  const reference = receipt.transactionId || "Not linked";
+  doc.setFontSize(9);
+  doc.text(`Ref ${reference}`, right, 16, { align: "right" });
+  doc.text(`Printed ${printedAt()}`, right, 21, { align: "right" });
+
+  y += 4;
+  line(0.5);
+  y += 9;
+
+  doc.setFontSize(14);
+  doc.text(`Pharmacy order ${receipt.orderNumber}`, left, y);
+  y += 8;
+
+  const labelX = left;
+  const valueX = left + 44;
+  const valueWidth = right - valueX;
+  doc.setFont("times", "normal");
   doc.setFontSize(10);
-  doc.text("PHARMACY RECEIPT", width / 2, y, { align: "center" });
-  y += 6;
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.7);
-  doc.text(`INVOICE: ${receipt.orderNumber}`, left, y);
-  if (receipt.transactionId) {
-    const transactionLines = doc.splitTextToSize(`TRANS ID: ${receipt.transactionId}`, 31) as string[];
-    doc.text(transactionLines, right, y, { align: "right" });
-    y += Math.max(4, transactionLines.length * 3.2);
-  } else {
-    y += 4;
-  }
-  doc.setLineWidth(0.25);
-  doc.line(left, y, right, y);
-  y += 4;
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  for (const row of meta) {
-    doc.text(row.lines, left, y);
-    y += row.height;
-  }
-  y += 2;
-  doc.setLineWidth(0.25);
-  doc.line(left, y, right, y);
-  y += 5;
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7);
-  doc.text("QTY", left, y);
-  doc.text("DESCRIPTION", 12, y);
-  doc.text("PRICE", 57, y, { align: "right" });
-  doc.text("AMOUNT", right, y, { align: "right" });
-  y += 4;
-  doc.line(left, y, right, y);
-  y += 4;
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.2);
-  for (const item of preparedItems) {
-    doc.text(String(item.quantity), left, y);
-    doc.text(item.nameLines, 12, y);
-    doc.text(moneyInNairaPdf(item.unitPriceHealth), 57, y, { align: "right" });
-    doc.text(moneyInNairaPdf(item.lineTotalHealth), right, y, { align: "right" });
-    y += item.rowHeight;
-    doc.setDrawColor(190, 190, 190);
-    doc.setLineWidth(0.12);
-    doc.line(left, y - 1.3, right, y - 1.3);
+  for (const [label, value] of metadataRows(receipt)) {
+    const valueLines = doc.splitTextToSize(value || "-", valueWidth) as string[];
+    const rowHeight = Math.max(5.2, valueLines.length * 4.6);
+    ensureSpace(rowHeight);
+    doc.text(label, labelX, y);
+    doc.text(valueLines, valueX, y);
+    y += rowHeight;
   }
 
-  y += 2;
-  doc.setDrawColor(45, 45, 45);
-  doc.setLineWidth(0.25);
-  doc.line(left, y, right, y);
-  y += 5;
+  y += 4;
+  ensureSpace(16);
+  drawTableHeader();
 
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "normal");
-  doc.text("Subtotal", left, y);
-  doc.text(moneyInNairaPdf(totals.subtotalHealth), right, y, { align: "right" });
-  y += 5;
-  doc.text("Rebates", left, y);
-  doc.text(moneyInNairaPdf(totals.discountHealth), right, y, { align: "right" });
+  const qtyRight = left + 12;
+  const descriptionX = left + 15;
+  const descriptionWidth = 79;
+  const priceRight = right - 41;
+  const amountRight = right;
+  doc.setFont("times", "normal");
+  doc.setFontSize(9);
+
+  for (const item of receipt.items) {
+    const descriptionLines = doc.splitTextToSize(item.name, descriptionWidth) as string[];
+    const rowHeight = Math.max(5, descriptionLines.length * 4.6) + 2;
+    ensureSpace(rowHeight + 1, true);
+    doc.text(formatNumber(item.quantity), qtyRight, y, { align: "right" });
+    doc.text(descriptionLines, descriptionX, y);
+    doc.text(moneyInNairaPdf(item.unitPriceHealth), priceRight, y, { align: "right" });
+    doc.text(moneyInNairaPdf(item.lineTotalHealth), amountRight, y, { align: "right" });
+    y += rowHeight;
+    doc.setDrawColor(228, 213, 192);
+    doc.setLineWidth(0.15);
+    doc.line(left, y - 1, right, y - 1);
+  }
+
+  ensureSpace(40);
   y += 3;
-  doc.line(left, y, right, y);
+  line();
+  y += 7;
+  const totalLabelX = right - 58;
+  const totalValueX = right;
+  const drawTotalRow = (label: string, value: string, bold = false, size = 10) => {
+    doc.setFont("times", bold ? "bold" : "normal");
+    doc.setFontSize(size);
+    doc.text(label, totalLabelX, y);
+    doc.text(value, totalValueX, y, { align: "right" });
+    y += 6;
+  };
+  drawTotalRow("Subtotal", moneyInNairaPdf(totals.subtotalHealth));
+  drawTotalRow("Rebates", moneyInNairaPdf(totals.rebateHealth));
+  doc.setDrawColor(42, 35, 24);
+  doc.line(totalLabelX, y - 2, right, y - 2);
+  y += 3;
+  drawTotalRow("TOTAL", moneyInNairaPdf(receipt.totalHealth), true, 14);
+  doc.setFont("times", "normal");
+  doc.setFontSize(9);
+  doc.text(`Paid with Health wallet: ${formatNumber(receipt.totalHealth)} Health`, right, y, { align: "right" });
   y += 6;
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
-  doc.text("TOTAL", left, y);
-  doc.text(moneyInNairaPdf(receipt.totalHealth), right, y, { align: "right" });
-  y += 5;
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  doc.text(`Paid with Health wallet · ${moneyInHealth(receipt.totalHealth)}`, width / 2, y, { align: "center" });
-  y += 4;
-  doc.text(`${totals.itemCount} item(s) · Payment received`, width / 2, y, { align: "center" });
-  y += 6;
+  doc.text(`${formatNumber(totals.itemCount)} item(s) · Payment received`, right, y, { align: "right" });
+  y += 7;
 
   if (qrDataUrl) {
-    doc.addImage(qrDataUrl, "PNG", (width - 30) / 2, y, 30, 30);
-    y += 32;
-    doc.setFontSize(7.5);
-    doc.text("Scan at reception", width / 2, y, { align: "center" });
+    ensureSpace(42);
+    const qrSize = 31;
+    const qrX = right - qrSize;
+    doc.addImage(qrDataUrl, "PNG", qrX, y, qrSize, qrSize);
+    y += qrSize + 4;
+    doc.setFontSize(8);
+    doc.text("Scan at reception", right, y, { align: "right" });
     y += 4;
     doc.setFont("courier", "bold");
-    doc.text(receipt.orderNumber, width / 2, y, { align: "center" });
-    y += 5;
+    doc.text(receipt.orderNumber, right, y, { align: "right" });
+    y += 6;
   }
 
   if (receipt.note) {
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7);
-    const noteLines = doc.splitTextToSize(`Member note: ${receipt.note}`, 70) as string[];
-    doc.text(noteLines, width / 2, y, { align: "center" });
-    y += noteLines.length * 3.8 + 3;
+    ensureSpace(12);
+    doc.setFont("times", "normal");
+    doc.setFontSize(9);
+    const noteLines = doc.splitTextToSize(`Member note: ${receipt.note}`, contentWidth) as string[];
+    doc.text(noteLines, left, y);
+    y += noteLines.length * 4.5;
   }
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7);
-  doc.text("Keep this receipt. Present the order number or QR code at reception.", width / 2, y, {
-    align: "center",
-    maxWidth: 70,
-  });
 
   const safeFilename = filename.replace(/[^a-zA-Z0-9._-]/g, "-");
   doc.save(safeFilename);

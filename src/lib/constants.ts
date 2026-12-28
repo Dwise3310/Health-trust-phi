@@ -145,6 +145,7 @@ export const DASH_NAV = [
   { href: "/dashboard/withdraw", label: "Withdraw" },
   { href: "/dashboard/referrals", label: "Referrals" },
   { href: "/dashboard/notifications", label: "Notifications" },
+  { href: "/dashboard/support", label: "Support" },
   { href: "/dashboard/missions", label: "Missions" },
   { href: "/dashboard/settings", label: "Settings" },
 ];

@@ -12,6 +12,13 @@ import { formatNaira, nairaFromHealth, formatHealth } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 
 type BagLine = { key: number; item: CatalogItem };
+type ReceiptMember = {
+  name: string;
+  email: string;
+  phone: string;
+  tier: string | null;
+};
+
 type OrderItem = {
   id: number;
   sku: string | null;
@@ -66,6 +73,12 @@ export default function PharmacyPage() {
   const [address, setAddress] = useState("");
   const [landmark, setLandmark] = useState("");
   const [orders, setOrders] = useState<Order[]>([]);
+  const [receiptMember, setReceiptMember] = useState<ReceiptMember>({
+    name: "",
+    email: "",
+    phone: "",
+    tier: null,
+  });
 
   const current = useMemo(() => CATALOG.find((g) => g.id === group) || CATALOG[0], [group]);
   const total = bag.reduce((n, line) => n + line.item.health, 0);
@@ -76,11 +89,22 @@ export default function PharmacyPage() {
     supabase.auth.getUser().then(async ({ data }) => {
       if (!data.user) return;
       setUid(data.user.id);
-      const { data: board } = await supabase.rpc("sh_my_board");
+      const [boardResult, profileResult, subscriptionResult] = await Promise.all([
+        supabase.rpc("sh_my_board"),
+        supabase.from("profiles").select("full_name,phone").eq("id", data.user.id).maybeSingle(),
+        supabase.from("subscriptions").select("tier").eq("user_id", data.user.id).eq("active", true).gt("expires_at", new Date().toISOString()).order("started_at", { ascending: false }).limit(1).maybeSingle(),
+      ]);
+      const board = boardResult.data;
       const list = board && typeof board === "object" && "orders" in board
         ? (board as { orders: Order[] }).orders
         : [];
       setOrders(Array.isArray(list) ? list : []);
+      setReceiptMember({
+        name: profileResult.data?.full_name || data.user.user_metadata?.full_name || "Sure Health member",
+        email: data.user.email || "",
+        phone: profileResult.data?.phone || "",
+        tier: subscriptionResult.data?.tier || null,
+      });
     });
   }, []);
 
@@ -348,7 +372,11 @@ export default function PharmacyPage() {
                           totalHealth: Number(order.amount),
                           fulfilment: order.fulfill,
                           status: STEP[order.status] || order.status,
-                          memberPhone: order.phone,
+                          memberName: receiptMember.name,
+                          memberEmail: receiptMember.email,
+                          memberPhone: receiptMember.phone,
+                          memberTier: receiptMember.tier,
+                          deliveryPhone: order.fulfill === "delivery" ? order.phone : null,
                           deliveryAddress: order.address,
                           deliveryState: order.state,
                           deliveryLandmark: order.landmark,

@@ -5,6 +5,7 @@ import {
   CalendarDays,
   Crown,
   Gift,
+  Headset,
   House,
   LayoutGrid,
   Pill,
@@ -33,6 +34,7 @@ const MORE: Item[] = [
   { href: "/dashboard/referrals", label: "Referrals", icon: Gift },
   { href: "/dashboard/missions", label: "Missions", icon: LayoutGrid },
   { href: "/dashboard/profile", label: "Patient file", icon: UserRound },
+  { href: "/dashboard/support", label: "Support", icon: Headset },
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
 ];
 
@@ -62,6 +64,7 @@ const SECTIONS: { title: string; items: Item[] }[] = [
       { href: "/dashboard/profile", label: "Patient file", icon: UserRound },
       { href: "/dashboard/referrals", label: "Referrals", icon: Gift },
       { href: "/dashboard/missions", label: "Missions", icon: LayoutGrid },
+      { href: "/dashboard/support", label: "Support", icon: Headset },
       { href: "/dashboard/settings", label: "Settings", icon: Settings },
     ],
   },
