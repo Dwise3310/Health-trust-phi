@@ -58,28 +58,31 @@ security definer
 set search_path = pg_catalog, public, pg_temp
 as $function$
 begin
-  if tg_table_name='desk_requests'
-     and new.kind='withdraw'
-     and new.withdrawal_id is null then
-    new.withdrawal_id :=
-      'SHW-' || to_char(coalesce(new.created_at,now()) at time zone 'UTC','YYYYMMDD')
-      || '-' || lpad(new.id::text,8,'0');
-  elsif tg_table_name='wallet_tx'
-     and new.amount > 0
-     and new.kind in ('deposit','test_credit','bank_deposit','wallet_deposit')
-     and new.deposit_id is null then
-    new.deposit_id :=
-      'SHD-' || to_char(coalesce(new.created_at,now()) at time zone 'UTC','YYYYMMDD')
-      || '-' || lpad(new.id::text,8,'0');
-  elsif tg_table_name='appointments'
-     and new.visit_id is null then
-    new.visit_id :=
-      'SHV-' || to_char(coalesce(new.created_at,now()) at time zone 'UTC','YYYYMMDD')
-      || '-' || lpad(new.id::text,8,'0');
+  if tg_table_name = 'desk_requests' then
+    if new.kind = 'withdraw' and new.withdrawal_id is null then
+      new.withdrawal_id :=
+        'SHW-' || to_char(coalesce(new.created_at,now()) at time zone 'UTC','YYYYMMDD')
+        || '-' || lpad(new.id::text,8,'0');
+    end if;
+  elsif tg_table_name = 'wallet_tx' then
+    if new.amount > 0
+       and new.kind in ('deposit','test_credit','bank_deposit','wallet_deposit')
+       and new.deposit_id is null then
+      new.deposit_id :=
+        'SHD-' || to_char(coalesce(new.created_at,now()) at time zone 'UTC','YYYYMMDD')
+        || '-' || lpad(new.id::text,8,'0');
+    end if;
+  elsif tg_table_name = 'appointments' then
+    if new.visit_id is null then
+      new.visit_id :=
+        'SHV-' || to_char(coalesce(new.created_at,now()) at time zone 'UTC','YYYYMMDD')
+        || '-' || lpad(new.id::text,8,'0');
+    end if;
   end if;
   return new;
 end;
 $function$;
+
 
 drop trigger if exists desk_request_withdrawal_public_id on public.desk_requests;
 create trigger desk_request_withdrawal_public_id
