@@ -479,7 +479,6 @@ export default function WithdrawPage() {
                 <div className="mt-3 flex flex-wrap items-center gap-4">
                   <WithdrawalIdQr value={selectedWithdrawal.withdrawal_id}/>
                 </div>
-                <p className="mt-3 text-xs text-muted">Reception can scan this reference to retrieve the withdrawal record.</p>
               </section>
             </div>
 
