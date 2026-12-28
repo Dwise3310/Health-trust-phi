@@ -357,7 +357,11 @@ begin
 
   schedule_open := public.sh_admin_schedule_open();
   if not schedule_open and not public.sh_admin_is_super() then
-    update public.staff_security set verified_until=null where user_id=uid;
+    update public.staff_security set verified_until=null
+    where user_id=uid and verified_until is not null;
+    if found then
+      perform public.sh_admin_audit('staff_schedule_logout','Automatic sign-out at scheduled closing time');
+    end if;
   end if;
 
   select full_name into nm from public.profiles where id=uid;
@@ -741,5 +745,21 @@ begin
     join public.role_permissions p on p.role_id=s.role_id
     where s.user_id=auth.uid() and s.active and p.permission=p_perm
   );
+end;
+$function$;
+
+create or replace function public.sh_admin_lock()
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  if auth.uid() is null then return; end if;
+  update public.staff_security set verified_until=null
+  where user_id=auth.uid() and verified_until is not null;
+  if found then
+    perform public.sh_admin_audit('staff_desk_locked','Staff desk session locked');
+  end if;
 end;
 $function$;
