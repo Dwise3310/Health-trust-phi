@@ -1,14 +1,8 @@
--- Sure Health · 11 · referral cashback and Care Quota lifecycle
--- Safe to run on the live project. Does not drop members, balances, plans, or codes.
--- Run once in the Supabase SQL Editor. Re-running is supported.
---
--- Quota cadence: the existing 2 / 3 / 4 tier values are treated as TOTAL quarterly
--- quota cycles, including the initial cycle at purchase. Later cycles occur at
--- 3-month intervals and never refresh at or after plan expiry.
--- Active Care Codes reserve their UNSPENT remaining_percent, not original allocation.
-
-alter table public.subscriptions
-  add column if not exists quota_refreshes_used integer not null default 0;
+-- Sure Health · 11 · referral cashback and Care Quota purchase/upgrade logic
+-- Safe to apply to the live project. Does not drop members, balances, plans, or codes.
+-- A successful tier purchase or upgrade resets the member's Care Quota to 100%.
+-- Existing SH codes keep their own remaining balances. There is no scheduled refill.
+-- Legacy next_refresh_at is retained for compatibility and set to plan expiry.
 
 create table if not exists public.referral_payouts (
   id bigserial primary key,
@@ -51,7 +45,7 @@ declare
   cur_rank int;
   new_rank int;
   new_subscription_id bigint;
-  reserved_percent numeric := 0;
+  plan_expires_at timestamptz;
   v_referral_id bigint;
   v_referrer_id uuid;
   referrer_tier text;
@@ -113,15 +107,7 @@ begin
     raise exception 'Not enough Health';
   end if;
 
-  perform 1
-  from public.care_codes
-  where user_id = auth.uid() and status = 'active'
-  for update;
-
-  select coalesce(sum(remaining_percent), 0)
-  into reserved_percent
-  from public.care_codes
-  where user_id = auth.uid() and status = 'active';
+  plan_expires_at := now() + (months || ' months')::interval;
 
   update public.wallets
     set health_balance = health_balance - price
@@ -134,15 +120,14 @@ begin
 
   insert into public.subscriptions (
     user_id, tier, expires_at, quota_percent, quota_remaining,
-    next_refresh_at, quota_refreshes_used, active
+    next_refresh_at, active
   ) values (
     auth.uid(),
     p_tier,
-    now() + (months || ' months')::interval,
+    plan_expires_at,
     100,
-    greatest(0, 100 - reserved_percent),
-    now() + interval '3 months',
-    0,
+    100,
+    plan_expires_at,
     true
   )
   returning id into new_subscription_id;
@@ -152,8 +137,7 @@ begin
     auth.uid(),
     -price,
     'membership',
-    'Paid Sure Health ' || initcap(p_tier) || ' · ' || months || ' months · Care Quota started at '
-      || greatest(0, 100 - reserved_percent) || '% after reserving active codes · '
+    'Paid Sure Health ' || initcap(p_tier) || ' · ' || months || ' months · Care Quota reset to 100% · '
       || to_char(now(), 'DD Mon YYYY HH24:MI')
   );
 
@@ -229,8 +213,7 @@ begin
     'tier', p_tier,
     'paid', price,
     'balance', next_bal,
-    'quota', greatest(0, 100 - reserved_percent),
-    'reserved_codes', reserved_percent,
+    'quota', 100,
     'referral_cashback', cashback
   );
 end;
@@ -415,121 +398,11 @@ begin
 end;
 $fn$;
 
-create or replace function public.sh_refresh_due_quotas()
-returns integer
-language plpgsql
-security definer
-set search_path = public
-as $fn$
-declare
-  member_id uuid;
-  sub_row record;
-  total_cycles integer;
-  used_cycles integer;
-  next_refresh timestamptz;
-  reserved_percent numeric;
-  refreshed_count integer := 0;
-begin
-  update public.subscriptions
-    set active = false
-    where active = true and expires_at <= now();
-
-  for member_id in
-    select distinct s.user_id
-    from public.subscriptions s
-    where s.active = true
-      and s.expires_at > now()
-      and s.next_refresh_at <= now()
-    order by s.user_id
-  loop
-    perform 1 from public.profiles where id = member_id for update;
-    if not found then
-      update public.subscriptions
-        set active = false
-        where user_id = member_id and active = true;
-      continue;
-    end if;
-
-    for sub_row in
-      select s.id, s.tier, s.expires_at, s.next_refresh_at, s.quota_refreshes_used
-      from public.subscriptions s
-      where s.user_id = member_id
-        and s.active = true
-        and s.expires_at > now()
-        and s.next_refresh_at <= now()
-      order by s.next_refresh_at
-      for update
-    loop
-      total_cycles := case sub_row.tier
-        when 'base' then 2
-        when 'plus' then 3
-        when 'prime' then 4
-        else 1
-      end;
-      used_cycles := sub_row.quota_refreshes_used;
-      next_refresh := sub_row.next_refresh_at;
-
-      while used_cycles < total_cycles - 1
-        and next_refresh < sub_row.expires_at
-        and next_refresh <= now()
-      loop
-        perform 1
-        from public.care_codes
-        where user_id = member_id and status = 'active'
-        for update;
-
-        select coalesce(sum(c.remaining_percent), 0)
-        into reserved_percent
-        from public.care_codes c
-        where c.user_id = member_id and c.status = 'active';
-
-        update public.subscriptions
-          set quota_percent = 100,
-              quota_remaining = greatest(0, 100 - reserved_percent),
-              quota_refreshes_used = quota_refreshes_used + 1,
-              next_refresh_at = next_refresh_at + interval '3 months'
-          where id = sub_row.id
-          returning quota_refreshes_used, next_refresh_at
-          into used_cycles, next_refresh;
-
-        insert into public.wallet_tx (user_id, amount, kind, note)
-        values (
-          member_id,
-          0,
-          'quota_refresh',
-          'Care Quota refreshed · ' || initcap(sub_row.tier)
-            || ' cycle ' || (used_cycles + 1) || ' of ' || total_cycles
-            || ' · active codes reserve ' || reserved_percent || '%'
-            || ' · ' || to_char(now(), 'DD Mon YYYY HH24:MI')
-        );
-
-        refreshed_count := refreshed_count + 1;
-      end loop;
-    end loop;
-  end loop;
-
-  return refreshed_count;
-end;
-$fn$;
-
 revoke all on function public.sh_buy_tier(text) from public, anon;
 revoke all on function public.sh_issue_code(numeric) from public, anon;
 revoke all on function public.sh_cancel_code(text) from public, anon;
 revoke all on function public.sh_admin_use_code(text, numeric, text) from public, anon;
-revoke all on function public.sh_refresh_due_quotas() from public, anon, authenticated;
-
 grant execute on function public.sh_buy_tier(text) to authenticated;
 grant execute on function public.sh_issue_code(numeric) to authenticated;
 grant execute on function public.sh_cancel_code(text) to authenticated;
 grant execute on function public.sh_admin_use_code(text, numeric, text) to authenticated;
-grant execute on function public.sh_refresh_due_quotas() to postgres;
-
-create extension if not exists pg_cron with schema pg_catalog;
-grant usage on schema cron to postgres;
-grant all privileges on all tables in schema cron to postgres;
-
-select cron.schedule(
-  'sure-health-quota-refresh',
-  '*/5 * * * *',
-  'select public.sh_refresh_due_quotas();'
-);

@@ -33,7 +33,6 @@ type Sub = {
   expires_at: string;
   quota_percent: number;
   quota_remaining: number;
-  next_refresh_at: string;
 };
 type Currency = "health" | "ngn" | "usd" | "eur";
 type Tab = "overview" | "codes" | "activity";
@@ -91,7 +90,7 @@ export default function WalletPage() {
       }
       const { data: row } = await supabase
         .from("subscriptions")
-        .select("tier, started_at, expires_at, quota_percent, quota_remaining, next_refresh_at")
+        .select("tier, started_at, expires_at, quota_percent, quota_remaining")
         .eq("user_id", userId)
         .eq("active", true)
         .maybeSingle();
@@ -239,10 +238,7 @@ export default function WalletPage() {
               <>
                 <p className="text-xl font-semibold">{plan.name}</p>
                 <p className="text-sm text-muted">
-                  Active until {new Date(sub.expires_at).toLocaleDateString("en-NG")}.{" "}
-                  {new Date(sub.next_refresh_at) < new Date(sub.expires_at)
-                    ? <>Next Care Quota refresh {new Date(sub.next_refresh_at).toLocaleDateString("en-NG")}.</>
-                    : "No further Care Quota refresh is due before this plan expires."}
+                  Active until {new Date(sub.expires_at).toLocaleDateString("en-NG")}. Care Quota resets to 100% whenever you purchase or upgrade a plan.
                 </p>
                 <div>
                   <div className="flex items-baseline justify-between text-sm">
@@ -252,7 +248,7 @@ export default function WalletPage() {
                   <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-border" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining} aria-label="Care Quota remaining">
                     <div className="h-full rounded-full bg-primary" style={{ width: `${remaining}%` }} />
                   </div>
-                  <p className="mt-2 text-xs text-muted">{used}% already shared out as codes.</p>
+                  <p className="mt-2 text-xs text-muted">{used}% already shared out as codes in this quota balance. Previously issued codes keep their own balances after a plan change.</p>
                 </div>
                 {sub.tier !== "prime" ? (
                   <NavLink href="/dashboard/membership" className="text-sm font-semibold text-primary">

@@ -127,12 +127,12 @@ export default function MembershipPage() {
                   <dd className="font-semibold">100% less active code balances</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-muted">Quota cycles</dt>
-                  <dd className="font-semibold">{tier.refreshes} total</dd>
+                  <dt className="text-xs text-muted">Quota reset</dt>
+                  <dd className="font-semibold">100% on purchase or upgrade</dd>
                 </div>
               </dl>
               <p className="text-xs leading-relaxed text-muted">
-                The first quota cycle starts with purchase. Remaining cycles refresh every three months while the plan is active. Any unspent balance held by active Care Quota codes stays reserved, including when you upgrade.
+                Every successful purchase or upgrade resets your Care Quota to 100%. Previously issued family codes keep their own remaining balances.
               </p>
 
               <ul className="grid gap-2 text-sm">
@@ -192,7 +192,7 @@ export default function MembershipPage() {
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted">
               {TIERS[pick].priceHealth} Health (about {formatNaira(nairaFromHealth(TIERS[pick].priceHealth))})
-              leaves your wallet. A new 100% Care Quota cycle starts, less the unspent balances still held by your active Care Quota codes. Your current plan, if any, is replaced.
+              leaves your wallet. Your Care Quota resets to 100%, including when you upgrade. Existing family codes keep their own remaining balances. Your current plan, if any, is replaced.
             </p>
             <div className="mt-6 grid gap-2">
               <ActionButton variant="primary" onClick={() => pay(pick)} disabled={busy}>

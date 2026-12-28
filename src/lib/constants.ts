@@ -106,7 +106,6 @@ export const KIND_LABELS: Record<string, string> = {
   care_code: "Care Quota code",
   mission: "Mission reward",
   referral_cashback: "Referral cashback",
-  quota_refresh: "Care Quota refresh",
   deposit: "Deposit",
   test_credit: "Test credit",
 };

@@ -12,7 +12,6 @@ type Sub = {
   tier: TierId;
   expires_at: string;
   quota_remaining: number;
-  next_refresh_at: string;
 };
 
 type Visit = { id: number; kind: string; scheduled_at: string; duration_min: number };
@@ -56,7 +55,7 @@ export default function HomePage() {
         supabase.from("wallets").select("health_balance").eq("user_id", uid).maybeSingle(),
         supabase
           .from("subscriptions")
-          .select("tier, expires_at, quota_remaining, next_refresh_at")
+          .select("tier, expires_at, quota_remaining")
           .eq("user_id", uid)
           .eq("active", true)
           .maybeSingle(),
@@ -133,9 +132,7 @@ export default function HomePage() {
                   <div className="h-full rounded-full bg-primary" style={{ width: `${remaining}%` }} />
                 </div>
                 <p className="mt-2 text-xs text-muted">
-                  {new Date(sub.next_refresh_at) < new Date(sub.expires_at)
-                    ? "Next refresh " + new Date(sub.next_refresh_at).toLocaleDateString("en-NG")
-                    : "No further Care Quota refresh is due before this plan expires."}
+                  Care Quota resets to 100% whenever you purchase or upgrade a plan.
                 </p>
               </div>
             </>
