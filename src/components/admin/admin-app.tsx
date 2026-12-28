@@ -12,7 +12,7 @@ import type { AdminStatus } from "@/lib/admin";
 import { HOSPITAL } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/client";
 
-type Phase = "boot" | "login" | "password" | "enroll" | "code" | "desk" | "blocked";
+type Phase = "boot" | "login" | "check_email" | "password" | "enroll" | "code" | "desk" | "blocked" | "closed";
 
 async function rpc<T>(name: string, args?: Record<string, unknown>) {
   const supabase = createClient();
@@ -28,6 +28,9 @@ export function AdminApp() {
   const [status, setStatus] = useState<AdminStatus | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [accessCode, setAccessCode] = useState("");
+  const [existingPassword, setExistingPassword] = useState("");
+  const [useExistingAccount, setUseExistingAccount] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [code, setCode] = useState("");
@@ -39,6 +42,11 @@ export function AdminApp() {
     setStatus(next);
     if (!next.allowed) {
       setPhase("blocked");
+      return;
+    }
+    if (next.schedule_open === false && !next.super) {
+      await createClient()?.auth.signOut();
+      setPhase("closed");
       return;
     }
     if (next.must_change_password) {
@@ -74,6 +82,7 @@ export function AdminApp() {
       }
       try {
         const next = await rpc<AdminStatus>("sh_admin_status");
+        if (!next.allowed) { setPhase("login"); return; }
         await applyStatus(next);
       } catch (err) {
         toast(err instanceof Error ? err.message : "Could not open the desk");
@@ -92,24 +101,48 @@ export function AdminApp() {
       return;
     }
     setBusy(true);
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-    if (error) {
-      setBusy(false);
-      toast(error.message);
-      return;
-    }
     try {
-      await rpc("sh_admin_lock");
-      const next = await rpc<AdminStatus>("sh_admin_status");
-      if (!next.allowed) {
-        await supabase.auth.signOut();
-        setPhase("blocked");
-        setBusy(false);
-        return;
+      if (useExistingAccount) {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password: existingPassword,
+        });
+        if (error) throw new Error(error.message);
+        let next = await rpc<AdminStatus>("sh_admin_status");
+        if (!next.allowed) {
+          if (!accessCode.trim()) throw new Error("This email has a pending staff invitation. Enter its access code to accept it.");
+          await rpc("sh_admin_accept_invite", { p_access_code: accessCode });
+          next = await rpc<AdminStatus>("sh_admin_status");
+        }
+        await applyStatus(next);
+      } else {
+        const valid = await rpc<boolean>("sh_admin_check_staff_invite", {
+          p_email: email.trim(),
+          p_access_code: accessCode,
+        });
+        if (!valid) throw new Error("The email or invitation code is incorrect, expired or temporarily locked.");
+        const { data, error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password: accessCode,
+          options: { emailRedirectTo: window.location.origin + "/admin" },
+        });
+        if (error) {
+          if (/already|registered/i.test(error.message)) {
+            throw new Error("This email already has an account. Choose “Existing account” and sign in with its current password, then enter the invitation code.");
+          }
+          throw new Error(error.message);
+        }
+        if (!data.session) {
+          setPhase("check_email");
+          toast("Confirm the email address, then return to /admin and use Existing account with the access code as the current password.");
+          return;
+        }
+        await rpc("sh_admin_accept_invite", { p_access_code: accessCode });
+        const next = await rpc<AdminStatus>("sh_admin_status");
+        await applyStatus(next);
       }
-      await applyStatus(next);
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not open the desk");
+      toast(err instanceof Error ? err.message : "Could not open the staff desk");
     } finally {
       setBusy(false);
     }
@@ -166,6 +199,23 @@ export function AdminApp() {
     }
   }
 
+  useEffect(() => {
+    if (phase !== "desk" || status?.super) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await rpc<AdminStatus>("sh_admin_status");
+        if (next.schedule_open === false) {
+          await createClient()?.auth.signOut();
+          setStatus(next);
+          setPhase("closed");
+        }
+      } catch {
+        // The database enforces schedule restrictions even if the browser is offline.
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [phase, status?.super]);
+
   async function signOut() {
     const supabase = createClient();
     try {
@@ -195,6 +245,14 @@ export function AdminApp() {
         </div>
       ) : null}
 
+      {phase === "closed" ? (
+        <main className="mx-auto max-w-md px-4 py-16">
+          <h1 className="text-3xl">The staff desk is closed</h1>
+          <p className="mt-3 text-sm text-muted">Staff access is restricted to the configured working hours. Your session has been signed out. Contact the super admin if the schedule needs to be changed.</p>
+          <button type="button" className="mt-6 text-sm font-semibold text-primary" onClick={() => setPhase("login")}>Return to staff sign in</button>
+        </main>
+      ) : null}
+
       {phase === "blocked" ? (
         <main className="mx-auto max-w-md px-4 py-16">
           <h1 className="text-3xl">This door is for hospital staff</h1>
@@ -208,38 +266,43 @@ export function AdminApp() {
       ) : null}
 
       {phase === "login" ? (
-        <main className="mx-auto grid max-w-md gap-4 px-4 py-12">
-          <h1 className="text-3xl">Staff sign in</h1>
-          <p className="text-sm text-muted">
-            Email and password, then the authenticator code. Super admin, reception, pharmacy, and anyone you invite come through here.
-          </p>
+        <main className="mx-auto grid max-w-md gap-5 px-4 py-12">
+          <div>
+            <h1 className="text-3xl">Staff sign in</h1>
+            <p className="mt-2 text-sm text-muted">Use the details issued by the super admin. New staff redeem their invitation code here; existing staff and the super admin use their current password.</p>
+          </div>
+          <div className="flex gap-2 border-b border-border pb-3">
+            <button type="button" onClick={() => setUseExistingAccount(false)} className={"border-b-2 px-2 pb-2 text-sm font-semibold " + (!useExistingAccount ? "border-primary text-fg" : "border-transparent text-muted")}>First-time staff</button>
+            <button type="button" onClick={() => setUseExistingAccount(true)} className={"border-b-2 px-2 pb-2 text-sm font-semibold " + (useExistingAccount ? "border-primary text-fg" : "border-transparent text-muted")}>Existing account</button>
+          </div>
           <form className="grid gap-3" onSubmit={signIn}>
-            <label className="grid gap-1.5 text-sm">
-              Email
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="username"
-                className="rounded-xl border border-border bg-bg px-3 py-2.5"
-              />
+            <label className="grid gap-1.5 text-sm">Email
+              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" className="rounded-xl border border-border bg-bg px-3 py-3" />
             </label>
-            <PasswordField
-              id="admin-password"
-              label="Password"
-              value={password}
-              onChange={setPassword}
-              autoComplete="current-password"
-            />
-            <button
-              type="submit"
-              disabled={busy}
-              className="btn-press rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-fg"
-            >
-              {busy ? "Checking" : "Continue"}
+            {useExistingAccount ? (
+              <>
+                <PasswordField id="admin-existing-password" label="Current password" value={existingPassword} onChange={setExistingPassword} autoComplete="current-password" />
+                <PasswordField id="admin-invite-code" label="Invitation access code (if invited)" value={accessCode} onChange={setAccessCode} autoComplete="off" />
+                <p className="text-xs text-muted">Super admin and already-active staff can leave the invitation code blank. Newly invited existing members must enter the code they received.</p>
+              </>
+            ) : (
+              <>
+                <PasswordField id="admin-first-access-code" label="One-time invitation access code" value={accessCode} onChange={setAccessCode} autoComplete="off" />
+                <p className="text-xs text-muted">This option is for a new staff account. If this email already has a Sure Health account, choose Existing account.</p>
+              </>
+            )}
+            <button type="submit" disabled={busy || !email.includes("@") || (useExistingAccount ? !existingPassword : accessCode.length < 12)} className="btn-press rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-fg disabled:opacity-50">
+              {busy ? "Verifying access" : useExistingAccount ? "Sign in and continue" : "Verify invitation"}
             </button>
           </form>
+        </main>
+      ) : null}
+
+      {phase === "check_email" ? (
+        <main className="mx-auto grid max-w-md gap-4 px-4 py-12">
+          <h1 className="text-3xl">Verify your email</h1>
+          <p className="text-sm leading-relaxed text-muted">A confirmation message has been sent to {email}. Open it to verify the address. Then return to /admin, choose Existing account, and use the access code as the temporary password and invitation code.</p>
+          <button type="button" className="text-sm font-semibold text-primary" onClick={() => setUseExistingAccount(true)}>Continue after email verification</button>
         </main>
       ) : null}
 
