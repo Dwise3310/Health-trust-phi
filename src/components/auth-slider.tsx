@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { signInWithPassword } from "@/lib/auth/sign-in-with-password";
 import { ActionButton } from "./action-button";
 import { GoogleButton } from "./google-button";
 import { useLoading } from "./loading-provider";
@@ -79,20 +80,17 @@ export function AuthSlider() {
       return;
     }
     start("Signing you in");
-    const { error } = await supabase.auth.signInWithPassword({
-      email: inEmail,
-      password: inPassword,
-    });
-    stop();
-    if (error) {
-      toast(error.message);
-      return;
+    try {
+      await signInWithPassword(inEmail, inPassword);
+      void remember;
+      toast("Welcome back");
+      start("Opening your desk");
+      router.replace(next);
+      router.refresh();
+    } catch (error) {
+      stop();
+      toast(error instanceof Error ? error.message : "Email or password is incorrect.");
     }
-    void remember;
-    toast("Welcome back");
-    start("Opening your desk");
-    router.replace(next);
-    router.refresh();
   }
 
   async function sendCode() {
