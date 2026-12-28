@@ -1667,6 +1667,8 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
   const [name, setName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<number | "">("");
+  const [inviteAccessCode, setInviteAccessCode] = useState("");
+  const [createdInvite, setCreatedInvite] = useState<{ email: string; accessCode: string } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [sheet, setSheet] = useState<StaffAction[]>([]);
   const [editRole, setEditRole] = useState<number | "">("");
@@ -1732,10 +1734,13 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
       await rpc("sh_admin_invite", {
         p_email: inviteEmail.trim(),
         p_role_id: inviteRole,
+        p_access_code: inviteAccessCode,
       });
+      setCreatedInvite({ email: inviteEmail.trim(), accessCode: inviteAccessCode });
       setInviteEmail("");
+      setInviteAccessCode("");
       setInviteRole("");
-      toast("Role invitation saved. Give the person the signup instructions below.");
+      toast("Invitation created. Share the email and access code privately.");
       await load();
     } catch (error) {
       toast(error instanceof Error ? error.message : "Could not invite that staff member");
@@ -1760,7 +1765,7 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
     event.preventDefault();
     if (!superAdmin || !picked || editRole === "") return;
     try {
-      await rpc("sh_admin_invite", {
+      await rpc("sh_admin_set_staff_role", {
         p_email: picked,
         p_role_id: editRole,
       });
@@ -1886,7 +1891,47 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
       </section>
 
       {superAdmin ? (
-        <section className="grid gap-3 border-t border-border pt-5">
+        <section className="grid gap-4 border-t border-border pt-5">
+          <div>
+            <h2 className="text-xl font-semibold">Invite a staff member</h2>
+            <p className="mt-1 max-w-2xl text-sm text-muted">Enter the staff email, create a private access code of at least 12 characters, then assign a role. The invitation remains pending until the person signs in and redeems the code.</p>
+          </div>
+          <form className="grid max-w-xl gap-3" onSubmit={(event) => void invite(event)}>
+            <label className="grid gap-1.5 text-sm">Staff email
+              <input type="email" required value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="name@hospital.com" autoComplete="off" className="rounded-xl border border-border bg-bg px-3 py-3" />
+            </label>
+            <label className="grid gap-1.5 text-sm">One-time access code
+              <input type="text" required minLength={12} maxLength={128} value={inviteAccessCode} onChange={(event) => setInviteAccessCode(event.target.value)} placeholder="Create a private code (12+ characters)" autoComplete="off" className="rounded-xl border border-border bg-bg px-3 py-3 font-mono" />
+              <span className="text-xs text-muted">The code is stored as a hash, can only be redeemed once, and is not sent by the platform. Share it through the hospital’s approved private channel.</span>
+            </label>
+            <label className="grid gap-1.5 text-sm">Assigned role
+              <select required value={inviteRole} onChange={(event) => setInviteRole(event.target.value ? Number(event.target.value) : "")} className="rounded-xl border border-border bg-bg px-3 py-3">
+                <option value="">Select a role</option>
+                {(data?.roles || []).map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+              </select>
+            </label>
+            <button type="submit" disabled={!inviteEmail.includes("@") || inviteAccessCode.length < 12 || inviteRole === ""} className="w-fit rounded-full bg-primary px-5 py-3 text-sm font-semibold text-primary-fg disabled:opacity-50">Create invitation</button>
+          </form>
+          {createdInvite ? (
+            <div className="grid max-w-xl gap-2 border-y border-border py-4">
+              <p className="text-sm font-semibold">Invitation created · share these details privately</p>
+              <p className="text-sm">Email: <strong>{createdInvite.email}</strong></p>
+              <p className="break-all font-mono text-sm">Access code: {createdInvite.accessCode}</p>
+              <button type="button" className="w-fit text-sm font-semibold text-primary" onClick={() => void navigator.clipboard.writeText("Sure Health staff access\nEmail: " + createdInvite.email + "\nAccess code: " + createdInvite.accessCode + "\nOpen: " + window.location.origin + "/admin").then(() => toast("Invitation details copied")).catch(() => toast("Select and copy the invitation details."))}>Copy invitation details</button>
+              <p className="text-xs text-muted">This is the only time the full code is shown here. Do not send it in a public group.</p>
+            </div>
+          ) : null}
+          <ol className="grid list-decimal gap-1 pl-5 text-xs leading-relaxed text-muted">
+            <li>Send the invited email and access code to the staff member privately.</li>
+            <li>They open <a href="/admin" className="font-semibold text-primary underline">/admin</a> and choose first-time staff access.</li>
+            <li>They enter the same email and code. New accounts verify the email address before continuing.</li>
+            <li>They replace the temporary code with a private password, enrol an authenticator once, and then enter the desk.</li>
+            <li>The assigned role controls which sections are unlocked. Other sections remain visible but locked.</li>
+          </ol>
+        </section>
+      ) : null}
+
+      <section className="grid gap-3 border-t border-border pt-5">
           <h2 className="text-lg font-semibold">Invite staff</h2>
           <form className="grid max-w-lg gap-2" onSubmit={(event) => void invite(event)}>
             <input type="email" required value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="Staff email address" className="rounded-xl border border-border bg-bg px-3 py-2 text-sm" />
