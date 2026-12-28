@@ -827,6 +827,7 @@ security definer
 set search_path = pg_catalog, public, extensions, pg_temp
 as $function$
 begin
+  if not public.sh_admin_is_super() then raise exception 'Staff management is reserved for the super admin'; end if;
   perform public.sh_admin_require('roles.manage');
   return json_build_object(
     'roles',coalesce((
