@@ -956,3 +956,207 @@ revoke all on function public.sh_admin_current_shift_day() from public,anon,auth
 
 -- Refresh PostgREST's function catalogue after this migration is applied.
 notify pgrst, 'reload schema';
+
+
+-- ---------------------------------------------------------------------------
+-- Authentication hardening: bounded failed-attempt lockouts.
+-- Staff TOTP: 5 consecutive failures => 15-minute lock.
+-- Invitation codes: 5 consecutive failures => 30-minute lock.
+-- Row locks serialize concurrent attempts so parallel requests cannot race
+-- around the counters.
+-- ---------------------------------------------------------------------------
+
+create or replace function public.sh_admin_check_code(p_code text)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  uid uuid := auth.uid();
+  secret text;
+  fails integer;
+  locked timestamptz;
+begin
+  if uid is null then raise exception 'Not signed in'; end if;
+
+  select totp_secret,failed_count,locked_until
+    into secret,fails,locked
+  from public.staff_security
+  where user_id=uid
+  for update;
+
+  if not found or secret is null or secret='' then
+    raise exception 'Authenticator is not set up';
+  end if;
+
+  if locked is not null and locked>now() then
+    raise exception 'Too many incorrect authenticator codes. Try again after the temporary lock expires.';
+  end if;
+
+  if locked is not null and locked<=now() then
+    fails:=0;
+    update public.staff_security
+    set failed_count=0,locked_until=null
+    where user_id=uid;
+  end if;
+
+  if coalesce(p_code,'') !~ '^[0-9]{6}$' or not public.sh_totp_match(secret,p_code) then
+    fails:=coalesce(fails,0)+1;
+    update public.staff_security
+    set failed_count=fails,
+        locked_until=case when fails>=5 then now()+interval '15 minutes' else null end
+    where user_id=uid;
+    if fails>=5 then
+      raise exception 'Five incorrect authenticator codes. Access is locked for 15 minutes.';
+    end if;
+    raise exception 'That authenticator code is incorrect.';
+  end if;
+
+  update public.staff_security
+  set failed_count=0,locked_until=null
+  where user_id=uid;
+end;
+$function$;
+
+create or replace function public.sh_admin_check_staff_invite(p_email text,p_access_code text)
+returns boolean
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  invite public.staff_invites%rowtype;
+  em text := lower(trim(coalesce(p_email,'')));
+  attempts integer;
+begin
+  if em !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'
+     or length(coalesce(p_access_code,''))<12
+     or length(coalesce(p_access_code,''))>128 then
+    return false;
+  end if;
+
+  select * into invite
+  from public.staff_invites
+  where lower(email)=em and accepted=false and access_code_hash is not null
+  order by created_at desc
+  limit 1
+  for update;
+
+  if not found then return false; end if;
+  if invite.access_code_locked_until is not null and invite.access_code_locked_until>now() then
+    return false;
+  end if;
+
+  if invite.access_code_locked_until is not null and invite.access_code_locked_until<=now() then
+    update public.staff_invites
+    set access_code_attempts=0,access_code_locked_until=null
+    where id=invite.id;
+    invite.access_code_attempts:=0;
+  end if;
+
+  if extensions.crypt(p_access_code,invite.access_code_hash)=invite.access_code_hash then
+    update public.staff_invites
+    set access_code_attempts=0,access_code_locked_until=null
+    where id=invite.id;
+    return true;
+  end if;
+
+  attempts:=coalesce(invite.access_code_attempts,0)+1;
+  update public.staff_invites
+  set access_code_attempts=attempts,
+      access_code_locked_until=case when attempts>=5 then now()+interval '30 minutes' else null end
+  where id=invite.id;
+  return false;
+end;
+$function$;
+
+create or replace function public.sh_admin_accept_invite(p_access_code text)
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  em text := public.sh_admin_email();
+  invite public.staff_invites%rowtype;
+  nm text;
+  new_account boolean := false;
+  attempts integer;
+begin
+  if auth.uid() is null or em is null then
+    raise exception 'Sign in with the invited email first';
+  end if;
+
+  select * into invite
+  from public.staff_invites
+  where lower(email)=em and accepted=false and access_code_hash is not null
+  order by created_at desc
+  limit 1
+  for update;
+
+  if not found then raise exception 'No active invitation exists for this email'; end if;
+  if invite.access_code_locked_until is not null and invite.access_code_locked_until>now() then
+    raise exception 'Too many incorrect access codes. Try again after the temporary lock expires.';
+  end if;
+  if invite.access_code_locked_until is not null and invite.access_code_locked_until<=now() then
+    update public.staff_invites
+    set access_code_attempts=0,access_code_locked_until=null
+    where id=invite.id;
+    invite.access_code_attempts:=0;
+  end if;
+
+  if length(coalesce(p_access_code,''))<12
+     or extensions.crypt(coalesce(p_access_code,''),invite.access_code_hash)<>invite.access_code_hash then
+    attempts:=coalesce(invite.access_code_attempts,0)+1;
+    update public.staff_invites
+    set access_code_attempts=attempts,
+        access_code_locked_until=case when attempts>=5 then now()+interval '30 minutes' else null end
+    where id=invite.id;
+    if attempts>=5 then
+      raise exception 'Five incorrect invitation codes. This invitation is locked for 30 minutes.';
+    end if;
+    raise exception 'The access code does not match this invitation';
+  end if;
+
+  select full_name into nm from public.profiles where id=auth.uid();
+  select (u.created_at>=invite.created_at) into new_account
+  from auth.users u where u.id=auth.uid();
+
+  insert into public.profiles(id,full_name,phone,referral_code,role)
+  values(auth.uid(),coalesce(nm,split_part(em,'@',1)),'',public.sh_referral_code(),'staff')
+  on conflict(id) do nothing;
+
+  if not exists(select 1 from public.wallets where user_id=auth.uid()) then
+    insert into public.wallets(user_id,account_number)
+    values(auth.uid(),public.sh_account_number());
+  end if;
+
+  insert into public.staff_assignments(user_id,role_id,active)
+  values(auth.uid(),invite.role_id,true)
+  on conflict(user_id) do update set role_id=excluded.role_id,active=true;
+
+  update public.profiles set role='staff' where id=auth.uid() and role='member';
+  update public.staff_invites
+  set accepted=true,access_code_hash=null,access_code_attempts=0,access_code_locked_until=null
+  where id=invite.id;
+
+  insert into public.staff_security(user_id,must_change_password,verified_until,verified_shift_day)
+  values(auth.uid(),coalesce(new_account,false),null,null)
+  on conflict(user_id) do update
+    set must_change_password=excluded.must_change_password,
+        verified_until=null,verified_shift_day=null,failed_count=0,locked_until=null;
+
+  perform public.sh_admin_audit('staff_invite_accepted',em || ' · role ' || invite.role_id);
+  return json_build_object('accepted',true,'must_change_password',coalesce(new_account,false));
+end;
+$function$;
+
+revoke all on function public.sh_admin_check_code(text) from public,anon;
+grant execute on function public.sh_admin_check_code(text) to authenticated;
+revoke all on function public.sh_admin_check_staff_invite(text,text) from public;
+grant execute on function public.sh_admin_check_staff_invite(text,text) to anon,authenticated;
+revoke all on function public.sh_admin_accept_invite(text) from public,anon;
+grant execute on function public.sh_admin_accept_invite(text) to authenticated;
+
+notify pgrst,'reload schema';
