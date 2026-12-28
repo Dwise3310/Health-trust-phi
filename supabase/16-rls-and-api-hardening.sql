@@ -514,7 +514,8 @@ begin
   if nullif(btrim(bank_name_value), '') is null
      or nullif(btrim(bank_account_name_value), '') is null
      or bank_account_value is null
-     or bank_account_value !~ '^[0-9]{10}
+     or length(bank_account_value) <> 10
+     or bank_account_value ~ '[^0-9]' then
     raise exception 'Save valid bank details before requesting a withdrawal';
   end if;
 
