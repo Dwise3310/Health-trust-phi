@@ -118,18 +118,29 @@ grant select on table public.push_server_config to service_role;
 -- Members can retrieve only the public half of the VAPID key pair.
 create or replace function public.sh_get_push_public_key()
 returns text
-language sql
+language plpgsql
 stable
 security definer
 set search_path = pg_catalog, public, pg_temp
 as $function$
-  select c.vapid_public_key from public.push_server_config c where c.id=1;
+declare
+  public_key text;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in to enable browser notifications';
+  end if;
+  select c.vapid_public_key into public_key
+  from public.push_server_config c where c.id=1;
+  return public_key;
+end;
 $function$;
 
 revoke all on function public.sh_get_push_public_key() from public,anon,authenticated;
 grant execute on function public.sh_get_push_public_key() to authenticated;
 
 -- Append browser channel support to the admin event catalogue response.
+drop function if exists public.sh_admin_notification_settings();
+
 create or replace function public.sh_admin_notification_settings()
 returns table (
   event_key text,
