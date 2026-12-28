@@ -81,8 +81,10 @@ alter table public.verification enable row level security;
 alter table public.hospital_updates enable row level security;
 
 -- Remove policies that gave members direct mutation paths.
+drop policy if exists "own profile" on public.profiles;
 drop policy if exists "update own profile" on public.profiles;
 drop policy if exists "referral names" on public.profiles;
+drop policy if exists "own wallet" on public.wallets;
 drop policy if exists "update own wallet" on public.wallets;
 
 drop policy if exists "own subs" on public.subscriptions;
@@ -716,7 +718,7 @@ AS $function$
                                                                                                                                                                                                                                                                                                                                                     where d.kind = 'enquiry'
                                                                                                                                                                                                                                                                                                                                                             and (
                 d.user_id = uid
-                or left(lower(d.detail), length(em) + 1) = lower(em) || E'\\n'
+                or left(lower(d.detail), length(em) + 1) = lower(em) || E'\n'
               )
                                                                                                                                                                                                                                                                                                                                                                 ), '[]'::json),
                                                                                                                                                                                                                                                                                                                                                                     'notices', coalesce((
