@@ -763,3 +763,35 @@ begin
   end if;
 end;
 $function$;
+
+-- Accepted invitation history does not permanently pin a custom role in place.
+create or replace function public.sh_admin_delete_role(p_role_id bigint)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  role_name text;
+begin
+  if not public.sh_admin_is_super() or not public.sh_admin_verified() then
+    raise exception 'Only the verified super admin can delete roles';
+  end if;
+  select name into role_name from public.roles where id=p_role_id for update;
+  if role_name is null then raise exception 'Role not found'; end if;
+  if role_name in ('Reception','Pharmacy','Clinician','Finance') then
+    raise exception 'Built-in roles cannot be deleted';
+  end if;
+  if exists(select 1 from public.staff_assignments where role_id=p_role_id) then
+    raise exception 'Reassign or revoke every staff member using this role first';
+  end if;
+  if exists(select 1 from public.staff_invites where role_id=p_role_id and accepted=false) then
+    raise exception 'Cancel pending invitations using this role first';
+  end if;
+
+  delete from public.staff_invites where role_id=p_role_id and accepted=true;
+  delete from public.role_permissions where role_id=p_role_id;
+  delete from public.roles where id=p_role_id;
+  perform public.sh_admin_audit('role_delete',role_name);
+end;
+$function$;
