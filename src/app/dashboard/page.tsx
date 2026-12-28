@@ -106,10 +106,11 @@ export default function HomePage() {
   useEffect(() => {
     const supabase = createClient();
     if (!supabase) return;
+    const client = supabase;
     let alive = true;
 
     async function load() {
-      const { data: auth } = await supabase.auth.getUser();
+      const { data: auth } = await client.auth.getUser();
       const userId = auth.user?.id;
       if (!userId || !alive) return;
 
