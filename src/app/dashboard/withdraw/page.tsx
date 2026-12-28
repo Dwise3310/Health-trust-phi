@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Copy, X } from "lucide-react";
+import { ArrowUpRight, X } from "lucide-react";
 import { ActionButton } from "@/components/action-button";
 import { WithdrawalIdQr } from "@/components/withdrawal-id-qr";
 import { NavLink } from "@/components/nav-link";
@@ -478,13 +478,6 @@ export default function WithdrawPage() {
                 <h3 className="text-sm font-semibold">Withdrawal reference</h3>
                 <div className="mt-3 flex flex-wrap items-center gap-4">
                   <WithdrawalIdQr value={selectedWithdrawal.withdrawal_id}/>
-                  <div className="min-w-0 flex-1">
-                    <p className="break-all font-mono text-sm font-semibold">{selectedWithdrawal.withdrawal_id}</p>
-                    <button type="button" className="mt-2 inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-primary"
-                      onClick={() => void navigator.clipboard.writeText(selectedWithdrawal.withdrawal_id).then(() => toast("Withdrawal ID copied")).catch(() => toast(selectedWithdrawal.withdrawal_id))}>
-                      <Copy size={15}/> Copy reference
-                    </button>
-                  </div>
                 </div>
                 <p className="mt-3 text-xs text-muted">Reception can scan this reference to retrieve the withdrawal record.</p>
               </section>
