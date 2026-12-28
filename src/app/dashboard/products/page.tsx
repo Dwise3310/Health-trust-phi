@@ -1,8 +1,7 @@
 "use client";
 
 import { ChevronDown, ShoppingBag, X } from "lucide-react";
-import Image from "next/image";
-import QRCode from "qrcode";
+import { PharmacyOrderReceiptActions } from "@/components/pharmacy-order-receipt-actions";
 import { useEffect, useMemo, useState } from "react";
 import { ActionButton } from "@/components/action-button";
 import { useLoading } from "@/components/loading-provider";
@@ -25,6 +24,7 @@ type OrderItem = {
 type Order = {
   id: number;
   order_number: string;
+  transaction_id: string | null;
   title: string;
   item_count: number;
   items: OrderItem[];
@@ -323,7 +323,9 @@ export default function PharmacyPage() {
                           <p className="text-xs uppercase tracking-wide text-muted">Order contents</p>
                           <p className="mt-1 text-sm font-semibold">{order.item_count} units · {formatHealth(Number(order.amount))}</p>
                         </div>
-                        <OrderQr orderNumber={order.order_number} />
+                        <span className="font-mono text-xs text-muted">
+                          {order.transaction_id || "Transaction reference unavailable"}
+                        </span>
                       </div>
 
                       <div className="grid gap-2">
@@ -337,6 +339,31 @@ export default function PharmacyPage() {
                           </div>
                         ))}
                       </div>
+
+                      <PharmacyOrderReceiptActions
+                        order={{
+                          orderNumber: order.order_number,
+                          transactionId: order.transaction_id,
+                          createdAt: order.at,
+                          totalHealth: Number(order.amount),
+                          fulfilment: order.fulfill,
+                          status: STEP[order.status] || order.status,
+                          memberPhone: order.phone,
+                          deliveryAddress: order.address,
+                          deliveryState: order.state,
+                          deliveryLandmark: order.landmark,
+                          courier: order.carrier,
+                          trackingReference: order.tracking,
+                          note: order.note,
+                          items: preview.map((item) => ({
+                            sku: item.sku,
+                            name: item.name,
+                            quantity: Number(item.quantity),
+                            unitPriceHealth: Number(item.unit_price),
+                            lineTotalHealth: Number(item.line_total),
+                          })),
+                        }}
+                      />
 
                       <div className="grid gap-1 text-sm">
                         <p className="font-semibold">{order.fulfill === "delivery" ? "Delivery details" : "Pickup at Eastern Ryse"}</p>
@@ -366,33 +393,3 @@ export default function PharmacyPage() {
   );
 }
 
-
-function OrderQr({ orderNumber }: { orderNumber: string }) {
-  const [image, setImage] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    QRCode.toDataURL(orderNumber, {
-      width: 144,
-      margin: 1,
-      errorCorrectionLevel: "M",
-    }).then((value) => {
-      if (active) setImage(value);
-    }).catch(() => {
-      if (active) setImage(null);
-    });
-    return () => {
-      active = false;
-    };
-  }, [orderNumber]);
-
-  return image ? (
-    <div className="flex items-center gap-2 rounded-lg border border-border p-2">
-      <Image src={image} width={64} height={64} unoptimized alt={`QR code for ${orderNumber}`} />
-      <div>
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Scan at reception</p>
-        <p className="mt-1 font-mono text-xs">{orderNumber}</p>
-      </div>
-    </div>
-  ) : null;
-}

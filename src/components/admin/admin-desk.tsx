@@ -9,6 +9,8 @@ import { HEALTH_TO_NAIRA } from "@/lib/constants";
 import { formatHealth, formatNaira } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import { downloadSlip, printSlip, type SlipRow } from "@/lib/slips";
+import { PharmacyOrderReceiptActions } from "@/components/pharmacy-order-receipt-actions";
+import { loadZXingBrowser } from "@/lib/zxing-browser";
 
 type QueueRow = {
   id: number;
@@ -151,6 +153,7 @@ type PharmacyOrderItem = {
 type PharmacyOrderRow = {
   id: number;
   order_number: string;
+  transaction_id: string | null;
   user_id: string;
   member: string;
   email: string;
@@ -175,6 +178,7 @@ type PharmacyOrderRow = {
 type PharmacyOrderHit = {
   id: number;
   order_number: string;
+  transaction_id: string | null;
   created_at: string;
   fulfill: "pickup" | "delivery";
   status: string;
@@ -898,6 +902,8 @@ function ReceptionPane() {
   const [orderBusy, setOrderBusy] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
+  const [scannerStatus, setScannerStatus] = useState("Camera scanner is closed.");
+  const [imageScanBusy, setImageScanBusy] = useState(false);
   const orderVideoRef = useRef<HTMLVideoElement | null>(null);
 
   async function loadUses(value: string) {
@@ -952,13 +958,16 @@ function ReceptionPane() {
   }
 
   const lookupOrder = useCallback(async (value: string) => {
-    const input = value.trim().toUpperCase().replace(/\\s/g,"");
+    const raw = value.trim().toUpperCase();
+    const orderMatch = raw.match(/SHO-[0-9]{6}-[A-F0-9]{8}/);
+    const input = orderMatch?.[0] || raw.replace(/\s+/g, "");
     if (!input) {
       toast("Enter or scan an order number.");
       return;
     }
     setOrderNumber(input);
     setOrderBusy(true);
+    setScannerError(null);
     try {
       const result = await rpc<PharmacyOrderHit>("sh_admin_lookup_order", { p_order_number: input });
       setOrderHit(result);
@@ -972,100 +981,78 @@ function ReceptionPane() {
 
   useEffect(() => {
     if (!scannerOpen) return;
-    let active = true;
-    let frame = 0;
-    let stream: MediaStream | null = null;
 
-    type BarcodeDetectorLike = {
-      detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>>;
-    };
-    type BarcodeDetectorConstructor = new (options: { formats: string[] }) => BarcodeDetectorLike;
+    let disposed = false;
+    let stopAfterStart = false;
+    let controls: { stop(): void } | null = null;
 
     async function startCamera() {
-      const browser = window as unknown as { BarcodeDetector?: BarcodeDetectorConstructor };
-      if (!navigator.mediaDevices?.getUserMedia || !browser.BarcodeDetector) {
-        setScannerError("Live QR scanning is not supported in this browser. You can still type the order number or use a handheld USB QR scanner.");
-        setScannerOpen(false);
+      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Camera scanning requires a secure HTTPS connection. Enter the order number or upload a QR image instead.");
+      }
+      setScannerStatus("Loading QR scanner...");
+      const { BrowserQRCodeReader } = await loadZXingBrowser();
+      if (disposed) return;
+
+      const video = orderVideoRef.current;
+      if (!video) throw new Error("Camera preview could not be opened.");
+
+      setScannerStatus("Requesting camera access...");
+      const reader = new BrowserQRCodeReader();
+      const pendingControls = await reader.decodeFromVideoDevice(
+        undefined,
+        video,
+        (result) => {
+          if (disposed || !result || stopAfterStart) return;
+          stopAfterStart = true;
+          controls?.stop();
+          setScannerStatus("Order number detected.");
+          setScannerOpen(false);
+          void lookupOrder(result.getText());
+        },
+      );
+      controls = pendingControls;
+
+      if (disposed || stopAfterStart) {
+        controls.stop();
         return;
       }
-
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: "environment" } },
-          audio: false,
-        });
-        if (!active) {
-          stream.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        const video = orderVideoRef.current;
-        if (!video) throw new Error("Camera preview could not be opened");
-        video.srcObject = stream;
-        await video.play();
-        const detector = new browser.BarcodeDetector({ formats: ["qr_code"] });
-
-        const scan = async () => {
-          if (!active || !video.videoWidth) {
-            if (active) frame = requestAnimationFrame(() => void scan());
-            return;
-          }
-          try {
-            const codes = await detector.detect(video);
-            if (codes[0]?.rawValue) {
-              setScannerOpen(false);
-              void lookupOrder(codes[0].rawValue);
-              return;
-            }
-          } catch {
-            // Keep scanning while the camera refocuses.
-          }
-          if (active) frame = requestAnimationFrame(() => void scan());
-        };
-
-        frame = requestAnimationFrame(() => void scan());
-      } catch (error) {
-        setScannerError(error instanceof Error ? error.message : "Could not open the camera");
-        setScannerOpen(false);
-      }
+      setScannerStatus("Camera ready. Hold the order QR code in view.");
     }
 
-    void startCamera();
+    void startCamera().catch((error: unknown) => {
+      if (disposed) return;
+      setScannerError(error instanceof Error ? error.message : "The camera could not be opened.");
+      setScannerStatus("Camera scanner unavailable.");
+    });
+
     return () => {
-      active = false;
-      cancelAnimationFrame(frame);
-      stream?.getTracks().forEach((track) => track.stop());
+      disposed = true;
+      controls?.stop();
     };
   }, [scannerOpen, lookupOrder]);
 
-  function orderSlipRows(hitOrder: PharmacyOrderHit): SlipRow[] {
-    return [
-      { label: "Order number", value: hitOrder.order_number },
-      { label: "Member", value: hitOrder.member },
-      { label: "Email", value: hitOrder.email || "-" },
-      { label: "Phone", value: hitOrder.phone || hitOrder.ship_phone || "-" },
-      { label: "Plan", value: hitOrder.tier },
-      { label: "Placed", value: when(hitOrder.created_at) },
-      { label: "Fulfilment", value: hitOrder.fulfill },
-      { label: "Status", value: hitOrder.member_status },
-      { label: "Total", value: money(Number(hitOrder.amount)) },
-      { label: "Delivery address", value: hitOrder.ship_address || "-" },
-      { label: "State / landmark", value: [hitOrder.ship_state,hitOrder.ship_landmark].filter(Boolean).join(" · ") || "-" },
-      { label: "Courier / waybill", value: [hitOrder.carrier,hitOrder.tracking_ref].filter(Boolean).join(" · ") || "-" },
-      { label: "Member note", value: hitOrder.note || "-" },
-    ];
-  }
-
-  function orderSlipTable(hitOrder: PharmacyOrderHit) {
-    return {
-      head: ["Item", "SKU", "Qty", "Unit price", "Line total"],
-      body: hitOrder.items.map((item) => [
-        item.name,
-        item.sku || "-",
-        String(item.quantity),
-        money(Number(item.unit_price)),
-        money(Number(item.line_total)),
-      ]),
-    };
+  async function scanOrderImage(file: File) {
+    if (!file) return;
+    setImageScanBusy(true);
+    setScannerError(null);
+    setScannerStatus("Reading QR image...");
+    const imageUrl = URL.createObjectURL(file);
+    try {
+      const { BrowserQRCodeReader } = await loadZXingBrowser();
+      const reader = new BrowserQRCodeReader();
+      const result = await reader.decodeFromImageUrl(imageUrl);
+      setScannerStatus("Order number detected.");
+      await lookupOrder(result.getText());
+    } catch (error) {
+      setScannerError(error instanceof Error
+        ? error.message
+        : "No readable QR code was found. Try a clearer image or enter the order number.");
+      setScannerStatus("QR image could not be read.");
+    } finally {
+      URL.revokeObjectURL(imageUrl);
+      setImageScanBusy(false);
+    }
   }
 
   async function lookupCard(e: FormEvent) {
@@ -1179,22 +1166,46 @@ function ReceptionPane() {
           </button>
           <button
             type="button"
-            className="rounded-full border border-border px-4 py-2 text-sm font-semibold"
+            className="rounded-lg border border-border px-4 py-2 text-sm font-semibold"
             onClick={() => {
               setScannerError(null);
               setScannerOpen((open) => !open);
             }}
           >
-            {scannerOpen ? "Close scanner" : "Scan QR"}
+            {scannerOpen ? "Close camera" : "Scan with camera"}
           </button>
         </form>
         {scannerOpen ? (
           <div className="grid gap-2">
-            <video ref={orderVideoRef} muted playsInline className="max-h-64 w-full rounded-xl bg-black object-cover" />
-            <p className="text-xs text-muted">Hold the order QR code steady inside the camera view.</p>
+            <video
+              ref={orderVideoRef}
+              muted
+              playsInline
+              autoPlay
+              className="max-h-72 w-full rounded-lg bg-black object-cover"
+              aria-label="Camera view for scanning a pharmacy order QR code"
+            />
+            <p className="text-sm text-muted" role="status">{scannerStatus}</p>
+            <p className="text-xs text-muted">Allow camera access when your browser asks, then hold the order QR code steady in the frame.</p>
           </div>
         ) : null}
-        {scannerError ? <p className="text-xs text-muted">{scannerError}</p> : null}
+        <label className="grid w-fit gap-1 text-sm">
+          <span className="font-medium">Or upload a QR image</span>
+          <input
+            type="file"
+            accept="image/*"
+            disabled={imageScanBusy}
+            className="max-w-full text-xs text-muted file:mr-3 file:rounded-lg file:border file:border-border file:bg-bg file:px-3 file:py-2 file:text-sm file:font-semibold file:text-fg"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void scanOrderImage(file);
+            }}
+          />
+        </label>
+        {imageScanBusy ? <p className="text-xs text-muted" role="status">Reading QR image...</p> : null}
+        {scannerError ? <p className="text-sm text-danger" role="alert">{scannerError}</p> : null}
+        <p className="text-xs text-muted">A handheld scanner can also type the order number into the field above.</p>
 
         {orderHit ? (
           <div className="grid gap-3 rounded-xl border border-border p-4 text-sm">
@@ -1203,6 +1214,9 @@ function ReceptionPane() {
                 <p className="font-mono text-sm font-semibold">{orderHit.order_number}</p>
                 <p className="mt-1 font-semibold">{orderHit.member}</p>
                 <p className="text-xs text-muted">{orderHit.email} {orderHit.phone ? `· ${orderHit.phone}` : ""}</p>
+                {orderHit.transaction_id ? (
+                  <p className="mt-1 font-mono text-xs text-muted">Transaction ID: {orderHit.transaction_id}</p>
+                ) : null}
               </div>
               <StatusChip label={orderHit.member_status} tone={statusTone(orderHit.member_status)} />
             </div>
@@ -1232,14 +1246,32 @@ function ReceptionPane() {
               <p className="text-xs text-muted">Placed {when(orderHit.created_at)} · {orderHit.tier} member</p>
             </div>
 
-            <div className="flex flex-wrap gap-x-4 gap-y-2 border-t border-border pt-3">
-              <button type="button" className="text-sm font-semibold text-primary" onClick={() => printSlip(`Pharmacy order ${orderHit.order_number}`, orderSlipRows(orderHit), orderSlipTable(orderHit))}>
-                Print order
-              </button>
-              <button type="button" className="text-sm font-semibold text-primary" onClick={() => void downloadSlip(`pharmacy-order-${orderHit.order_number}.pdf`, `Pharmacy order ${orderHit.order_number}`, orderSlipRows(orderHit), orderSlipTable(orderHit))}>
-                Download order
-              </button>
-            </div>
+            <PharmacyOrderReceiptActions
+              order={{
+                orderNumber: orderHit.order_number,
+                transactionId: orderHit.transaction_id,
+                createdAt: orderHit.created_at,
+                totalHealth: Number(orderHit.amount),
+                fulfilment: orderHit.fulfill,
+                status: orderHit.member_status,
+                memberName: orderHit.member,
+                memberEmail: orderHit.email,
+                memberPhone: orderHit.phone || orderHit.ship_phone,
+                deliveryAddress: orderHit.ship_address,
+                deliveryState: orderHit.ship_state,
+                deliveryLandmark: orderHit.ship_landmark,
+                courier: orderHit.carrier,
+                trackingReference: orderHit.tracking_ref,
+                note: orderHit.note,
+                items: orderHit.items.map((item) => ({
+                  sku: item.sku,
+                  name: item.name,
+                  quantity: Number(item.quantity),
+                  unitPriceHealth: Number(item.unit_price),
+                  lineTotalHealth: Number(item.line_total),
+                })),
+              }}
+            />
           </div>
         ) : null}
       </div>

@@ -4,6 +4,15 @@ export type SlipRow = { label: string; value: string };
 
 const PHONE = HOSPITAL.phone;
 
+function escapeHtml(value: unknown) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function stamp() {
   return new Date().toLocaleString("en-NG", {
     day: "numeric",
@@ -24,11 +33,11 @@ function letterhead(title: string, ref: string) {
     <header style="display:flex;justify-content:space-between;gap:24px;border-bottom:2px solid #2a2318;padding-bottom:14px;margin-bottom:18px">
       <div>
         <p style="margin:0;letter-spacing:.22em;font-size:11px;text-transform:uppercase">Sure Health</p>
-        <h1 style="margin:6px 0 0;font-size:22px;font-weight:560">${HOSPITAL.name}</h1>
+        <h1 style="margin:6px 0 0;font-size:22px;font-weight:560">${escapeHtml(HOSPITAL.name)}</h1>
         <p style="margin:8px 0 0;font-size:12px;line-height:1.55;max-width:420px">
-          ${HOSPITAL.address}<br/>
-          Phone ${PHONE}<br/>
-          ${HOSPITAL.email}
+          ${escapeHtml(HOSPITAL.address)}<br/>
+          Phone ${escapeHtml(PHONE)}<br/>
+          ${escapeHtml(HOSPITAL.email)}
         </p>
       </div>
       <div style="text-align:right;font-size:12px;line-height:1.55">
@@ -37,7 +46,7 @@ function letterhead(title: string, ref: string) {
         <p style="margin:2px 0 0">Printed ${stamp()}</p>
       </div>
     </header>
-    <h2 style="margin:0 0 14px;font-size:18px;font-weight:560">${title}</h2>
+    <h2 style="margin:0 0 14px;font-size:18px;font-weight:560">${escapeHtml(title)}</h2>
   `;
 }
 
@@ -55,7 +64,7 @@ function signoff() {
     </div>
     <p style="margin-top:22px;font-size:11px;line-height:1.5">
       Official Eastern Ryse desk paper. Care Quota is not a blank cheque for surgery, drugs, or boarding.
-      Phone ${PHONE} if this slip and the code do not match.
+      Phone ${escapeHtml(PHONE)} if this slip and the code do not match.
     </p>
   `;
 }
@@ -65,29 +74,30 @@ export function printSlip(title: string, rows: SlipRow[], table?: { head: string
   const lines = rows
     .map(
       (r) =>
-        `<tr><td style="padding:7px 16px 7px 0;color:#5c5346;white-space:nowrap;vertical-align:top">${r.label}</td><td style="padding:7px 0;vertical-align:top">${r.value}</td></tr>`,
+        `<tr><td style="padding:7px 16px 7px 0;color:#5c5346;white-space:nowrap;vertical-align:top">${escapeHtml(r.label)}</td><td style="padding:7px 0;vertical-align:top">${escapeHtml(r.value)}</td></tr>`,
     )
     .join("");
   const grid = table
     ? `<table style="width:100%;border-collapse:collapse;margin-top:18px;font-size:13px">
-        <thead><tr>${table.head.map((h) => `<th style="text-align:left;border-bottom:1px solid #2a2318;padding:6px 8px 6px 0">${h}</th>`).join("")}</tr></thead>
+        <thead><tr>${table.head.map((h) => `<th style="text-align:left;border-bottom:1px solid #2a2318;padding:6px 8px 6px 0">${escapeHtml(h)}</th>`).join("")}</tr></thead>
         <tbody>${table.body
           .map(
             (cells) =>
-              `<tr>${cells.map((c) => `<td style="border-bottom:1px solid #e4d5c0;padding:7px 8px 7px 0">${c}</td>`).join("")}</tr>`,
+              `<tr>${cells.map((c) => `<td style="border-bottom:1px solid #e4d5c0;padding:7px 8px 7px 0">${escapeHtml(c)}</td>`).join("")}</tr>`,
           )
           .join("")}</tbody>
       </table>`
     : "";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
     <style>
       body{font-family:Georgia,serif;color:#2a2318;margin:28px;max-width:760px}
       @media print { body { margin: 14mm } }
     </style>
     </head><body>${letterhead(title, ref)}<table style="font-size:14px;width:100%">${lines}</table>${grid}${signoff()}
     <script>window.addEventListener("load", () => window.print())</script></body></html>`;
-  const w = window.open("", "_blank", "noopener,noreferrer");
+  const w = window.open("", "_blank", "popup,width=800,height=1000");
   if (!w) return;
+  w.opener = null;
   w.document.open();
   w.document.write(html);
   w.document.close();
@@ -116,7 +126,7 @@ export async function downloadSlip(
   const address = doc.splitTextToSize(HOSPITAL.address, 120);
   doc.text(address, left, y);
   y += address.length * 4.5 + 2;
-  doc.text(`Phone ${PHONE}`, left, y);
+  doc.text(`Phone ${escapeHtml(PHONE)}`, left, y);
   y += 5;
   doc.text(HOSPITAL.email, left, y);
   doc.text(`Ref ${ref}`, 192, y, { align: "right" });

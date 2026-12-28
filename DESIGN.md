@@ -1,0 +1,57 @@
+# Sure Health Design System
+
+This document is the project-specific design reference for Eastern Ryse Specialist Hospital's Sure Health platform. It is governed by the user's uploaded `MASTER-UI-UX-DESIGN-INSTRUCTION(1).md`. That instruction is the standing standard for every UI, UX, interaction, layout and interface-copy change. Apply the relevant specialist repository workflows before implementation; do not treat this summary as a replacement for the full instruction.
+
+## Product and audience
+
+- Product: healthcare membership and hospital-services portal.
+- Primary audiences: members, reception staff, pharmacy staff, clinicians and administrators.
+- Interface mode: **Operate** for dashboards and staff tools; **Persuade** only for public marketing and membership information.
+- Product priorities: clarity, trust, accurate financial information, efficient staff workflows, accessibility and privacy.
+
+## Established visual language
+
+These are existing project decisions, not newly proposed styling:
+
+- Light surfaces: background `#f4ede3`, text `#2a2318`, muted text `#6b5f4d`, primary green `#3f6b54`, card `#fff9f1`, border `#e4d5c0`.
+- Dark surfaces: background `#16130f`, text `#f3ebe0`, muted text `#b5a894`, primary green `#7dba9a`, card `#1f1b16`, border `#3a3328`.
+- Typography: Outfit for interface text and Fraunces for display headings, defined in `src/app/layout.tsx`.
+- Icons: Lucide.
+- Semantic colours and focus rings come from CSS variables in `src/app/globals.css`.
+- Preserve both light and dark themes. Do not introduce a second visual system for routine dashboard components.
+
+## Operational UI rules
+
+- Design around the member's or staff member's actual task. Put the information needed to decide or act first.
+- Prefer alignment, clear type hierarchy, whitespace and thin dividers to wrapping every value in a card.
+- Keep table columns aligned, especially quantities, unit prices, amounts and statuses.
+- Use tabular numerals for money, balances, quantities and identifiers.
+- Use explicit labels for loading, empty, error, disabled and success states.
+- Preserve keyboard operation, visible focus, semantic HTML and useful accessible names.
+- Check narrow mobile screens as well as desktop. Avoid horizontal overflow in forms, tables, receipts and action rows.
+- Use motion only when it communicates state or feedback. Respect reduced motion.
+- Use clear, factual copy. Do not invent hospital contact details, service promises, rebates, transaction references or other claims.
+
+## Pharmacy order and receipt pattern
+
+- One paid checkout is one pharmacy order with a unique `SHO-...` order number and one or more item lines.
+- Each line contains a product description, quantity, unit price and line amount.
+- The member order card is a compact summary which expands to the full details.
+- Reception can look up an order by number or scan its QR code.
+- Receipt documents use a compact receipt hierarchy: invoice/order number and real wallet transaction reference when linked; member and fulfilment details; item table with **QTY / DESCRIPTION / PRICE / AMOUNT**; subtotal; actual rebate/discount; total; payment method; QR and order number.
+- Pharmacy prices and line totals are stored in Health. Receipts show the NGN equivalent using the configured `HEALTH_TO_NAIRA` rate, and separately state the Health wallet amount debited.
+- Never fabricate a transaction ID or a rebate. Omit an unlinked transaction reference; show zero rebates when no discount was applied.
+- The QR payload is the exact order number. Keep a quiet zone and enough physical pixels for scanners. Reception supports camera scan, QR-image upload and order-number entry for handheld scanners.
+
+## Design review checklist
+
+Before shipping a visual change:
+
+1. Read the current UI/UX bible and relevant specialist instructions.
+2. Inspect neighbouring flows, theme tokens and actual data.
+3. Preserve working business logic and the incumbent design system.
+4. Test realistic, long and empty content.
+5. Check keyboard, touch, loading, failure and disabled states.
+6. Verify desktop and mobile layouts and both themes.
+7. Run lint/type checks and the production build.
+8. State exactly what was tested and what remains unverified.
