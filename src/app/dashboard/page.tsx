@@ -124,17 +124,17 @@ export default function HomePage() {
         transactionResult,
         orderResult,
       ] = await Promise.all([
-        supabase
+        client
           .from("profiles")
           .select("full_name,username,phone,date_of_birth,state_of_origin,lga,address,next_of_kin_name,next_of_kin_phone")
           .eq("id", userId)
           .maybeSingle(),
-        supabase
+        client
           .from("wallets")
           .select("health_balance,account_number")
           .eq("user_id", userId)
           .maybeSingle(),
-        supabase
+        client
           .from("subscriptions")
           .select("tier,expires_at,quota_remaining")
           .eq("user_id", userId)
@@ -143,7 +143,7 @@ export default function HomePage() {
           .order("started_at", { ascending: false })
           .limit(1)
           .maybeSingle(),
-        supabase
+        client
           .from("appointments")
           .select("id,kind,scheduled_at,duration_min,status")
           .eq("user_id", userId)
@@ -152,24 +152,24 @@ export default function HomePage() {
           .order("scheduled_at", { ascending: true })
           .limit(1)
           .maybeSingle(),
-        supabase
+        client
           .from("user_missions")
           .select("mission_id")
           .eq("user_id", userId),
-        supabase
+        client
           .from("care_codes")
           .select("id,code,remaining_percent,allocated_percent,created_at", { count: "exact" })
           .eq("user_id", userId)
           .eq("status", "active")
           .order("created_at", { ascending: false })
           .limit(3),
-        supabase
+        client
           .from("wallet_tx")
           .select("id,amount,kind,note,created_at")
           .eq("user_id", userId)
           .order("created_at", { ascending: false })
           .limit(4),
-        supabase
+        client
           .from("pharmacy_orders")
           .select("id,order_number,member_status,fulfill,total_health,created_at")
           .eq("user_id", userId)
@@ -195,7 +195,7 @@ export default function HomePage() {
 
       const orderRow = orderResult.data;
       if (orderRow) {
-        const { data: orderLines } = await supabase
+        const { data: orderLines } = await client
           .from("pharmacy_order_items")
           .select("product_name,quantity")
           .eq("order_id", orderRow.id)
