@@ -599,3 +599,109 @@ $function$;
 
 revoke all on function public.sh_admin_set_staff_role(text,bigint) from public,anon,authenticated;
 grant execute on function public.sh_admin_set_staff_role(text,bigint) to authenticated;
+
+-- Reception can verify a Visit ID without granting the wider Visits management tab.
+create or replace function public.sh_admin_visit_search(
+  p_query text default null,
+  p_status text default 'all'
+)
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  needle text := upper(regexp_replace(coalesce(p_query,''),'[[:space:]]','','g'));
+begin
+  perform public.sh_admin_require('codes.check');
+  if p_status not in ('all','open','done','scheduled','confirmed','cancelled','rejected') then
+    raise exception 'Unknown visit status filter';
+  end if;
+  if needle <> '' and length(needle)<2 then raise exception 'Enter at least 2 characters to search'; end if;
+
+  return coalesce((
+    select json_agg(row_to_json(q) order by q.created_at desc)
+    from (
+      select
+        a.id as appointment_id,
+        d.id as desk_id,
+        coalesce(a.visit_id,a.public_reference) as public_reference,
+        a.visit_id,
+        a.user_id,
+        coalesce(pr.full_name,'Member') as member,
+        coalesce(au.email,'') as email,
+        coalesce(pr.phone,'') as phone,
+        coalesce(w.account_number,'') as account_number,
+        coalesce(sub.tier,'none') as tier,
+        a.kind,
+        a.duration_min,
+        a.scheduled_at,
+        a.health_cost,
+        coalesce(d.status,a.status) as status,
+        coalesce(a.notes,'') as notes,
+        coalesce(d.detail,'') as detail,
+        a.created_at,
+        d.handled_at
+      from public.appointments a
+      left join public.profiles pr on pr.id=a.user_id
+      left join auth.users au on au.id=a.user_id
+      left join public.wallets w on w.user_id=a.user_id
+      left join lateral (
+        select dr.id,dr.status,dr.detail,dr.handled_at
+        from public.desk_requests dr
+        where dr.kind='visit' and dr.ref_id='visit-' || a.id::text
+        order by dr.created_at desc limit 1
+      ) d on true
+      left join lateral (
+        select s.tier from public.subscriptions s
+        where s.user_id=a.user_id and s.active and s.expires_at>now()
+        order by s.started_at desc limit 1
+      ) sub on true
+      where (
+        coalesce(p_status,'all')='all'
+        or (p_status='open' and coalesce(d.status,a.status) in ('open','confirmed','scheduled'))
+        or (p_status='done' and coalesce(d.status,a.status) in ('done','cancelled','rejected'))
+        or coalesce(d.status,a.status)=p_status
+      )
+      and (
+        needle = ''
+        or coalesce(a.visit_id,'') ilike '%' || needle || '%'
+        or coalesce(a.public_reference,'') ilike '%' || needle || '%'
+        or coalesce(a.id::text,'') ilike '%' || needle || '%'
+        or coalesce(w.account_number,'') ilike '%' || needle || '%'
+        or coalesce(a.user_id::text,'') ilike '%' || needle || '%'
+        or coalesce(au.email,'') ilike '%' || needle || '%'
+        or coalesce(pr.full_name,'') ilike '%' || needle || '%'
+        or coalesce(pr.phone,'') ilike '%' || needle || '%'
+      )
+      order by a.created_at desc
+      limit 100
+    ) q
+  ),'[]'::json);
+end;
+$function$;
+
+create or replace function public.sh_admin_visit_lookup(p_reference text)
+returns json
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  reference_value text := upper(regexp_replace(coalesce(p_reference,''),'[[:space:]]','','g'));
+  result json;
+begin
+  perform public.sh_admin_require('codes.check');
+  if reference_value='' then raise exception 'Enter a Visit ID'; end if;
+
+  select e.value into result
+  from json_array_elements(public.sh_admin_visit_search(reference_value,'all')) as e(value)
+  where upper(coalesce(e.value->>'visit_id',e.value->>'public_reference'))=reference_value
+     or upper(coalesce(e.value->>'public_reference',''))=reference_value
+  limit 1;
+
+  if result is null then raise exception 'No visit matches that ID'; end if;
+  perform public.sh_admin_audit('reception_lookup','Visit ' || reference_value);
+  return result;
+end;
+$function$;
