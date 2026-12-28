@@ -1318,6 +1318,20 @@ function PharmacyOrdersPane() {
   );
 }
 
+function cardRows(hitCard: CardHit): SlipRow[] {
+  return [
+    { label: "Card code", value: hitCard.code },
+    { label: "Card type", value: hitCard.type },
+    { label: "Paid", value: money(hitCard.cost) },
+    { label: "Status", value: hitCard.status },
+    { label: "Issued", value: when(hitCard.issued_at) },
+    { label: "Member", value: hitCard.member },
+    { label: "Email", value: hitCard.email || "-" },
+    { label: "Phone", value: hitCard.phone || "-" },
+    { label: "Plan", value: hitCard.tier },
+  ];
+}
+
 function infoRows(hit: CodeHit): SlipRow[] {
   return [
     { label: "Member", value: hit.member },
