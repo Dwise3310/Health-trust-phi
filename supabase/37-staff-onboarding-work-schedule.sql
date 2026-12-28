@@ -179,6 +179,10 @@ begin
   if not found or (invite.access_code_locked_until is not null and invite.access_code_locked_until > now()) then
     return false;
   end if;
+  if invite.access_code_locked_until is not null and invite.access_code_locked_until <= now() then
+    update public.staff_invites set access_code_attempts=0,access_code_locked_until=null where id=invite.id;
+    invite.access_code_attempts := 0;
+  end if;
 
   if extensions.crypt(p_access_code,invite.access_code_hash)=invite.access_code_hash then
     update public.staff_invites set access_code_attempts=0,access_code_locked_until=null where id=invite.id;
@@ -215,6 +219,10 @@ begin
   if not found then raise exception 'No active invitation exists for this email'; end if;
   if invite.access_code_locked_until is not null and invite.access_code_locked_until > now() then
     raise exception 'Too many incorrect access codes. Try again later.';
+  end if;
+  if invite.access_code_locked_until is not null and invite.access_code_locked_until <= now() then
+    update public.staff_invites set access_code_attempts=0,access_code_locked_until=null where id=invite.id;
+    invite.access_code_attempts := 0;
   end if;
   if extensions.crypt(coalesce(p_access_code,''),invite.access_code_hash) <> invite.access_code_hash then
     update public.staff_invites
@@ -613,7 +621,11 @@ as $function$
 declare
   needle text := upper(regexp_replace(coalesce(p_query,''),'[[:space:]]','','g'));
 begin
-  perform public.sh_admin_require('codes.check');
+  if public.sh_admin_can('codes.check') then
+    perform public.sh_admin_require('codes.check');
+  else
+    perform public.sh_admin_require('visits.manage');
+  end if;
   if p_status not in ('all','open','done','scheduled','confirmed','cancelled','rejected') then
     raise exception 'Unknown visit status filter';
   end if;
@@ -691,7 +703,11 @@ declare
   reference_value text := upper(regexp_replace(coalesce(p_reference,''),'[[:space:]]','','g'));
   result json;
 begin
-  perform public.sh_admin_require('codes.check');
+  if public.sh_admin_can('codes.check') then
+    perform public.sh_admin_require('codes.check');
+  else
+    perform public.sh_admin_require('visits.manage');
+  end if;
   if reference_value='' then raise exception 'Enter a Visit ID'; end if;
 
   select e.value into result
