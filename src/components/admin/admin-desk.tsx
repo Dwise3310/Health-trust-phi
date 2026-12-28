@@ -1702,6 +1702,15 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
   );
 }
 
+const CHART_KINDS = [
+  { id: "complaint", label: "Complaint" },
+  { id: "diagnosis", label: "Diagnosis" },
+  { id: "medication", label: "Medication" },
+  { id: "progress", label: "Progress" },
+  { id: "plan", label: "Plan" },
+  { id: "next_visit", label: "Next visit" },
+];
+
 function PatientsPane() {
   const { toast } = useToast();
   const [q, setQ] = useState("");
