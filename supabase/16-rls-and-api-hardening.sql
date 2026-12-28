@@ -8,14 +8,9 @@
 -- Existing objects are handled explicitly below.
 -- ---------------------------------------------------------------------------
 
-alter default privileges for role supabase_admin in schema public
-  revoke all on tables from public, anon, authenticated;
-alter default privileges for role supabase_admin in schema public
-  revoke all on sequences from public, anon, authenticated;
-alter default privileges for role supabase_admin in schema public
-  revoke all on functions from public, anon, authenticated;
-alter default privileges for role supabase_admin
-  revoke execute on functions from public;
+-- Supabase's managed supabase_admin default ACL is owned by the platform
+-- and cannot be altered from this postgres connection. Project-owned objects
+-- are created as postgres and have their defaults restricted below.
 
 alter default privileges for role postgres in schema public
   revoke all on tables from public, anon, authenticated;
