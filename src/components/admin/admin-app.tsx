@@ -210,7 +210,7 @@ export function AdminApp() {
       } catch {
         // The database enforces schedule restrictions even if the browser is offline.
       }
-    }, 30_000);
+    }, 15_000);
     return () => window.clearInterval(timer);
   }, [phase, status?.super]);
 
