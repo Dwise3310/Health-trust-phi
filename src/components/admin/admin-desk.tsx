@@ -1,6 +1,7 @@
 "use client";
 
 import { createPortal } from "react-dom";
+import { LockKeyhole } from "lucide-react";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
@@ -337,7 +338,7 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
               } ${allowed ? "hover:text-fg" : "cursor-not-allowed opacity-45"}`}
             >
               <span>{item.label}</span>
-              {!allowed ? <span className="ml-2 text-[10px]" aria-label="Locked">🔒</span> : null}
+              {!allowed ? <LockKeyhole className="ml-2 inline-block size-3.5 opacity-70" aria-label="Locked" /> : null}
               {allowed && (pendingCounts[item.id] || 0) > 0 ? (
                 <span className="ml-2 inline-flex min-w-5 items-center justify-center rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
                   {pendingCounts[item.id] > 99 ? "99+" : pendingCounts[item.id]}
