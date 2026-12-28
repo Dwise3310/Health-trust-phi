@@ -88,3 +88,49 @@ Before shipping a visual change:
 - Revoking staff access deactivates admin privileges and removes the invite while retaining the account's clinical and financial history for auditability.
 - Built-in roles cannot be deleted. A custom role can only be deleted once all staff assignments and pending invites have been moved or removed.
 - Admin navigation badges count outstanding actionable work, are permission-aware, and refresh periodically. Avoid counts on read-only or informational tabs.
+
+## Reception workspace and staff access flow
+
+The Reception workspace is divided into task-focused tabs:
+
+- **Overview:** one manual lookup field for every current scannable reference, with a single Scan / upload QR entry point for camera scanning or image upload.
+- **Care codes:** member, plan, allocation, remaining quota, use history and the actual-service redemption workflow.
+- **Activity:** the signed-in receptionist's own recorded scans, lookups, print/download actions and Care Quota redemptions.
+- **Work schedule:** super-admin only. Configure the shared staff access window, timezone and working days. This tab is not available to other roles.
+
+The unified Reception lookup supports these existing public references:
+
+- `SH-`: Care Quota code.
+- `SC-`: appointment card.
+- `SHV-`: visit record.
+- `SHO-`: pharmacy order.
+- `SHW-`: withdrawal.
+- `SHD-`: deposit or test credit.
+
+A handheld scanner types into the same lookup field. Camera scanning and QR-image upload feed the same lookup path. Do not create separate search boxes for each reference type.
+
+Reception guidance must state what each reference reveals and include these precautions: verify the member using an additional detail; do not redeem Care Quota before service delivery; record only the actual percentage used; never reuse or guess codes; do not promise a financial status that the record does not confirm; stop and escalate mismatches. Lookups, scans, print/download actions and Care Quota redemptions are audit logged against the staff account.
+
+### Staff invitation and first access
+
+- A verified super admin creates an invitation with the staff email, a role and a private one-time access code of at least 12 characters.
+- The code is stored as a password hash and can only be redeemed once. It is not emailed automatically by the platform; the super admin shares the email and code through an approved private channel.
+- New staff accounts use the email and code to create their login, then verify the email if Supabase email confirmation is enabled.
+- An existing Sure Health member invited to staff access signs in with their existing password and also supplies the invitation code. Do not overwrite an existing member password to provision staff access.
+- The invitation is accepted only after the authenticated user redeems the code. First-time staff enrol and verify an authenticator, replace the temporary code with a private password, then enter the desk.
+- Authenticator enrolment is one-time unless a super admin explicitly resets it. Passwords and existing access codes are never displayed to administrators.
+- The super admin can change staff roles, pause/restore or revoke access, reset 2FA, and rotate a temporary code after a verified 2FA check.
+- All admin sections remain visible to staff, but sections outside the assigned role are visibly locked and cannot be opened.
+
+### Work-hours enforcement
+
+- A super-admin-only Work schedule controls staff check-in opening time, desk closing time, timezone and working days.
+- Schedule enforcement is disabled until hospital management confirms and enables the actual hours. The interface's 08:00–17:00 values are editable starting defaults, not hospital policy.
+- At closing, staff sessions are automatically locked and signed out. Staff cannot unlock the desk outside the configured window. The database enforces the time window on protected staff operations; client-side sign-out is an additional usability layer.
+- Super-admin access is exempt so the schedule can be managed and emergencies can be handled.
+
+### Financial record identifiers
+
+- Display one withdrawal/deposit public record ID, not a second duplicate reference.
+- In the financial detail modal and printable/downloadable receipt, retain the **Wallet transaction ID (internal)** and omit the duplicate **Internal reference** row.
+- There is currently no dedicated 10-character alphanumeric member ID. The referral code is not a member ID. Keep funding account number available for financial search and identification until a real member ID is introduced.
