@@ -819,7 +819,7 @@ function FinancePane() {
       <header>
         <h1 className="text-3xl">Withdrawals / Deposits</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted">
-          Search financial records by record ID, member funding account ID, member name, email or phone. Withdrawals need desk action; deposits are recorded automatically.
+          Search financial records by record ID, member funding account number, member name, email or phone. Withdrawals need desk action; deposits are recorded automatically.
         </p>
       </header>
 
@@ -832,7 +832,7 @@ function FinancePane() {
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="SHW-… / SHD-… / funding account ID"
+            placeholder="SHW-… / SHD-… / funding account number"
             className="rounded-xl border border-border bg-bg px-3 py-2.5 font-mono text-sm"
           />
         </label>
@@ -1596,7 +1596,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
           {financialHit ? <section className="grid gap-3 border-t border-border pt-5 text-sm">
             <div className="flex flex-wrap items-start justify-between gap-3"><div className="grid gap-1">
               <p className="font-mono font-semibold">{financialHit.record_id||financialHit.record_type.toUpperCase()+"-"+financialHit.internal_id}</p><p className="font-semibold">{financialHit.member}</p>
-              <p className="text-xs text-muted">{financialHit.email} {financialHit.phone?"· "+financialHit.phone:""}</p><p className="text-xs text-muted">Funding account {financialHit.account_id||"—"}</p>
+              <p className="text-xs text-muted">{financialHit.email} {financialHit.phone?"· "+financialHit.phone:""}</p><p className="text-xs text-muted">Funding account number {financialHit.account_id||"—"}</p>
             </div><p className={"text-sm uppercase "+recordStatusClass(financialHit.status)}>{financialHit.status==="successful"?"SUCCESSFUL":financialHit.status==="rejected"?"REJECTED":financialHit.status.toUpperCase()}</p></div>
             <div className="grid gap-1 border-y border-border py-3"><p className="font-semibold tabular-nums">{money(Number(financialHit.amount))}</p>
               <p className="text-xs text-muted">{financialHit.record_type==="withdrawal"?"Withdrawal":"Deposit"} · {when(financialHit.created_at)}</p>
@@ -1652,7 +1652,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
           <dl className="grid gap-3 border-b border-border pb-4 text-sm sm:grid-cols-2">
             <div><dt className="text-muted">Plan</dt><dd className="font-semibold">{hit.tier}</dd></div><div><dt className="text-muted">Plan quota left</dt><dd className="font-semibold">{hit.plan_quota==null?"None":hit.plan_quota+"%"}</dd></div>
             <div><dt className="text-muted">Allocated to this code</dt><dd className="font-semibold tabular-nums">{hit.allocated}%</dd></div><div><dt className="text-muted">Remaining on this code</dt><dd className="font-semibold tabular-nums">{hit.remaining}%</dd></div>
-            <div><dt className="text-muted">Member funding account</dt><dd className="font-mono">{hit.account_number||"Not available"}</dd></div><div><dt className="text-muted">Issued</dt><dd>{when(hit.issued_at)}</dd></div>
+            <div><dt className="text-muted">Funding account number</dt><dd className="font-mono">{hit.account_number||"Not available"}</dd></div><div><dt className="text-muted">Issued</dt><dd>{when(hit.issued_at)}</dd></div>
           </dl>
           <div className="flex flex-wrap gap-4">
             <button type="button" className="text-sm font-semibold text-primary" onClick={async()=>{await audit("print","Care Quota "+hit.code);printSlip("Care Quota information",infoRows(hit));}}>Print information</button>
