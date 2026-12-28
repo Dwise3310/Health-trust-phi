@@ -291,11 +291,9 @@ async function rpc<T>(name: string, args?: Record<string, unknown>) {
 }
 
 export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOut: () => void }) {
-  const nav = useMemo(
-    () => ADMIN_NAV.filter((item) => canSee(status, item.perm)),
-    [status],
-  );
-  const [section, setSection] = useState<AdminSection>(nav[0]?.id || "analytics");
+  const nav = ADMIN_NAV;
+  const firstAllowed = nav.find((item) => canSee(status, item.perm))?.id || "analytics";
+  const [section, setSection] = useState<AdminSection>(firstAllowed);
   const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
 
   const loadPendingCounts = useCallback(async () => {
@@ -315,25 +313,32 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
   }, [loadPendingCounts, status.verified]);
 
   useEffect(() => {
-    if (!nav.some((item) => item.id === section) && nav[0]) setSection(nav[0].id);
-  }, [nav, section]);
+    if (!canSee(status, nav.find((item) => item.id === section)?.perm || "")) {
+      setSection(firstAllowed);
+    }
+  }, [status, section, firstAllowed]);
 
   return (
     <div className="mx-auto grid max-w-6xl gap-6 px-4 py-6 lg:grid-cols-[200px_minmax(0,1fr)]">
       <nav className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible" aria-label="Staff sections">
         {nav.map((item) => {
           const on = item.id === section;
+          const allowed = canSee(status, item.perm);
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setSection(item.id)}
-              className={`shrink-0 border-b-2 px-2 py-2 text-left text-sm lg:border-b-0 lg:border-l-2 ${
+              disabled={!allowed}
+              aria-disabled={!allowed}
+              title={allowed ? item.label : "Locked · your assigned role does not include this permission"}
+              onClick={() => { if (allowed) setSection(item.id); }}
+              className={`shrink-0 border-b-2 px-2 py-2 text-left text-sm transition-colors lg:border-b-0 lg:border-l-2 ${
                 on ? "border-primary font-semibold text-fg" : "border-transparent text-muted"
-              }`}
+              } ${allowed ? "hover:text-fg" : "cursor-not-allowed opacity-45"}`}
             >
               <span>{item.label}</span>
-              {(pendingCounts[item.id] || 0) > 0 ? (
+              {!allowed ? <span className="ml-2 text-[10px]" aria-label="Locked">🔒</span> : null}
+              {allowed && (pendingCounts[item.id] || 0) > 0 ? (
                 <span className="ml-2 inline-flex min-w-5 items-center justify-center rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
                   {pendingCounts[item.id] > 99 ? "99+" : pendingCounts[item.id]}
                 </span>
@@ -363,7 +368,7 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
             <QueuePane kind={section} />
           ) : null}
           {section === "pharmacy" ? <PharmacyOrdersPane /> : null}
-          {section === "reception" ? <ReceptionPane /> : null}
+          {section === "reception" ? <ReceptionPane superAdmin={Boolean(status.super)} /> : null}
           {section === "patients" ? <PatientsPane /> : null}
           {section === "roles" ? <RolesPane superAdmin={Boolean(status.super)} /> : null}
           {section === "notifications" ? <NotificationsPane /> : null}
