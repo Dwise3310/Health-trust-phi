@@ -257,7 +257,7 @@ begin
   insert into public.staff_security(user_id,must_change_password)
   values(auth.uid(),true)
   on conflict(user_id) do update
-    set must_change_password=true,verified_until=null,failed_count=0,locked_until=null;
+    set must_change_password=true,verified_until=null,verified_shift_day=null,failed_count=0,locked_until=null;
 
   perform public.sh_admin_audit('staff_invite_accepted',em || ' · role ' || invite.role_id);
   return json_build_object('accepted',true,'must_change_password',true);
