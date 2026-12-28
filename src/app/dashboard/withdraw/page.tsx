@@ -1,7 +1,8 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { ArrowUpRight, Building2, CalendarClock, CheckCircle2, Clock3, Copy, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Clock3, Copy, X } from "lucide-react";
 import { ActionButton } from "@/components/action-button";
 import { WithdrawalIdQr } from "@/components/withdrawal-id-qr";
 import { NavLink } from "@/components/nav-link";
@@ -48,6 +49,7 @@ export default function WithdrawPage() {
   const [sent, setSent] = useState(0);
   const [history, setHistory] = useState<Withdrawal[]>([]);
   const [selectedWithdrawal, setSelectedWithdrawal] = useState<Withdrawal | null>(null);
+  const [modalMounted, setModalMounted] = useState(false);
 
   const load = useCallback(
     async (userId: string) => {
@@ -96,6 +98,8 @@ export default function WithdrawPage() {
   useEffect(() => {
     if (loaded && hasSavedBank) setStep("amount");
   }, [loaded, hasSavedBank]);
+
+  useEffect(() => { setModalMounted(true); }, []);
 
   useEffect(() => {
     if (!selectedWithdrawal) return;
@@ -419,55 +423,83 @@ export default function WithdrawPage() {
         )}
       </section>
 
-      {selectedWithdrawal ? (
-        <div className="fixed inset-0 z-[100] grid place-items-center bg-black/70 p-3 backdrop-blur-md sm:p-6"
-          onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedWithdrawal(null); }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="withdrawal-detail-title"
-            className="relative flex max-h-[min(90dvh,820px)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-border bg-bg shadow-2xl"
-            onMouseDown={(event) => event.stopPropagation()}>
-            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-4">
+      {selectedWithdrawal && modalMounted ? createPortal(
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-3 backdrop-blur-md sm:p-6"
+          role="presentation"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedWithdrawal(null); }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="withdrawal-detail-title"
+            className="flex max-h-[min(88dvh,760px)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-bg shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <header className="flex shrink-0 items-center justify-between gap-4 border-b border-border px-5 py-4 sm:px-7">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">Transaction details</p>
-                <h2 id="withdrawal-detail-title" className="mt-1 text-xl">Withdrawal</h2>
+                <p className="text-xs font-semibold text-muted">Withdrawal record</p>
+                <h2 id="withdrawal-detail-title" className="mt-1 text-xl font-semibold">Transaction details</h2>
               </div>
               <button type="button" onClick={() => setSelectedWithdrawal(null)} aria-label="Close withdrawal details"
-                className="grid size-9 place-items-center rounded-full border border-border text-muted hover:text-fg"><X size={18}/></button>
+                className="grid size-10 shrink-0 place-items-center rounded-full border border-border text-muted transition-colors hover:bg-card hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                <X size={18}/>
+              </button>
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">
-              <div className="text-center">
-                <span className={`mx-auto grid size-12 place-items-center rounded-full ${selectedWithdrawal.status === "done" ? "bg-primary/12 text-primary" : selectedWithdrawal.status === "rejected" ? "bg-danger/10 text-danger" : "bg-warn/10 text-warn"}`}>
-                  {selectedWithdrawal.status === "done" ? <CheckCircle2 size={24}/> : <Clock3 size={24}/>}
-                </span>
-                <p className="mt-3 text-xs text-muted">−{formatHealth(Number(selectedWithdrawal.amount))}</p>
-                <p className="mt-1 text-3xl font-semibold tabular-nums">{formatNaira(nairaFromHealth(Number(selectedWithdrawal.amount)))}</p>
-                <p className={`mt-2 text-sm font-bold ${selectedWithdrawal.status === "done" ? "text-ok" : selectedWithdrawal.status === "rejected" ? "text-danger" : "text-warn"}`}>
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
+                <div>
+                  <p className="text-xs text-muted">Amount withdrawn</p>
+                  <p className="mt-1 text-3xl font-semibold tabular-nums">{formatHealth(Number(selectedWithdrawal.amount))}</p>
+                  <p className="mt-1 text-sm text-muted">{formatNaira(nairaFromHealth(Number(selectedWithdrawal.amount)))}</p>
+                </div>
+                <p className={`text-sm font-bold ${selectedWithdrawal.status === "done" ? "text-ok" : selectedWithdrawal.status === "rejected" ? "text-danger" : "text-warn"}`}>
                   {WITHDRAW_LABEL[selectedWithdrawal.status] || selectedWithdrawal.status}
                 </p>
               </div>
-              <div className="mt-6 grid gap-3 rounded-xl border border-border p-4 text-sm">
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted"><CalendarClock size={14}/> Timeline</div>
-                <div className="flex justify-between gap-4"><span className="text-muted">Requested</span><span className="text-right tabular-nums">{new Date(selectedWithdrawal.at).toLocaleString("en-NG")}</span></div>
-                {selectedWithdrawal.handled_at ? <div className="flex justify-between gap-4"><span className="text-muted">Handled</span><span className="text-right tabular-nums">{new Date(selectedWithdrawal.handled_at).toLocaleString("en-NG")}</span></div> : null}
-              </div>
-              <div className="mt-3 grid gap-3 rounded-xl border border-border p-4 text-sm">
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted"><Building2 size={14}/> Payout details</div>
-                <p className="whitespace-pre-wrap break-words leading-relaxed">{selectedWithdrawal.detail || "Bank payout details are not available on this record."}</p>
-              </div>
-              <div className="mt-3 grid gap-3 rounded-xl border border-border p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0"><p className="text-xs text-muted">Withdrawal reference</p><p className="mt-1 break-all font-mono text-sm font-semibold">{selectedWithdrawal.withdrawal_id}</p></div>
-                  <button type="button" aria-label="Copy withdrawal reference" className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary"
-                    onClick={() => void navigator.clipboard.writeText(selectedWithdrawal.withdrawal_id).then(() => toast("Withdrawal ID copied")).catch(() => toast(selectedWithdrawal.withdrawal_id))}><Copy size={16}/></button>
+
+              <section className="py-5">
+                <h3 className="text-sm font-semibold">Payout details</h3>
+                <dl className="mt-3 divide-y divide-border border-y border-border text-sm">
+                  <div className="flex justify-between gap-5 py-3"><dt className="text-muted">Bank</dt><dd className="text-right font-medium">{selectedWithdrawal.detail?.split(" ").slice(0, 1).join("") || "Not recorded"}</dd></div>
+                  <div className="flex justify-between gap-5 py-3"><dt className="text-muted">Destination</dt><dd className="max-w-[65%] break-words text-right font-medium">{selectedWithdrawal.detail || "Bank details unavailable"}</dd></div>
+                </dl>
+              </section>
+
+              <section className="border-t border-border py-5">
+                <h3 className="text-sm font-semibold">Timeline</h3>
+                <dl className="mt-3 grid gap-3 text-sm">
+                  <div className="flex justify-between gap-4"><dt className="text-muted">Requested</dt><dd className="text-right tabular-nums">{new Date(selectedWithdrawal.at).toLocaleString("en-NG")}</dd></div>
+                  {selectedWithdrawal.handled_at ? <div className="flex justify-between gap-4"><dt className="text-muted">Handled</dt><dd className="text-right tabular-nums">{new Date(selectedWithdrawal.handled_at).toLocaleString("en-NG")}</dd></div> : null}
+                </dl>
+              </section>
+
+              <section className="border-t border-border py-5">
+                <h3 className="text-sm font-semibold">Withdrawal reference</h3>
+                <div className="mt-3 flex flex-wrap items-center gap-4">
+                  <WithdrawalIdQr value={selectedWithdrawal.withdrawal_id}/>
+                  <div className="min-w-0 flex-1">
+                    <p className="break-all font-mono text-sm font-semibold">{selectedWithdrawal.withdrawal_id}</p>
+                    <button type="button" className="mt-2 inline-flex min-h-10 items-center gap-2 text-sm font-semibold text-primary"
+                      onClick={() => void navigator.clipboard.writeText(selectedWithdrawal.withdrawal_id).then(() => toast("Withdrawal ID copied")).catch(() => toast(selectedWithdrawal.withdrawal_id))}>
+                      <Copy size={15}/> Copy reference
+                    </button>
+                  </div>
                 </div>
-                <WithdrawalIdQr value={selectedWithdrawal.withdrawal_id}/>
-              </div>
-              <p className="mt-4 text-xs leading-relaxed text-muted">This reference identifies the withdrawal. Reception can scan the QR code to retrieve its record.</p>
+                <p className="mt-3 text-xs text-muted">Reception can scan this reference to retrieve the withdrawal record.</p>
+              </section>
             </div>
-            <footer className="shrink-0 border-t border-border px-5 py-3">
-              <button type="button" onClick={() => setSelectedWithdrawal(null)} className="w-full rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-fg">Close details</button>
+
+            <footer className="shrink-0 border-t border-border px-5 py-4 sm:px-7">
+              <button type="button" onClick={() => setSelectedWithdrawal(null)}
+                className="w-full rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-fg transition-colors hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+                Close details
+              </button>
             </footer>
           </section>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </main>
   );
