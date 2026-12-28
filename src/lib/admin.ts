@@ -42,6 +42,8 @@ export type AdminStatus = {
   totp_enabled?: boolean;
   verified?: boolean;
   must_change_password?: boolean;
+  schedule_open?: boolean;
+  schedule?: { enabled: boolean; timezone: string; start_time: string | null; end_time: string | null; weekdays: number[]; open: boolean };
 };
 
 export function canSee(status: AdminStatus, perm: string) {
