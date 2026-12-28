@@ -65,56 +65,46 @@ function rows(record: FinancialRecord) {
 }
 
 export function printFinancialRecord(record: FinancialRecord, qrDataUrl: string) {
-  const title = record.record_type === "withdrawal" ? "Withdrawal record" : "Deposit record";
+  const title = record.record_type === "withdrawal" ? "Withdrawal receipt" : "Deposit receipt";
   const id = record.record_id || String(record.internal_id);
   const fields = rows(record).map(([label, value]) => `
-    <tr>
-      <th>${escapeHtml(label)}</th>
-      <td>${escapeHtml(value)}</td>
-    </tr>
+    <tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>
   `).join("");
+  const estimatedHeight = Math.max(220, 95 + rows(record).reduce((sum, [label, value]) => sum + 7 + Math.ceil(String(value).length / 34) * 4, 0));
   const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<html lang="en"><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>${escapeHtml(title)} · ${escapeHtml(id)}</title>
 <style>
 *{box-sizing:border-box}
-@page{size:A4;margin:14mm}
-body{margin:0;color:#2a2318;background:#fff;font:12px/1.45 Georgia,"Times New Roman",serif}
-.record{max-width:182mm;margin:0 auto}
-header{display:flex;justify-content:space-between;gap:14mm;border-bottom:2px solid #2a2318;padding-bottom:12px;margin-bottom:16px}
-.brand{font-size:10px;letter-spacing:.1em;margin:0 0 4px}
-h1{font-size:20px;font-weight:500;margin:0}
-.sub{margin:4px 0 0;font-size:11px;color:#62584b}
-.ref{text-align:right;font-size:10px;overflow-wrap:anywhere}
-h2{font-size:17px;font-weight:500;margin:0 0 10px}
+@page{size:80mm ${estimatedHeight}mm;margin:3mm}
+html,body{margin:0;padding:0;width:80mm;background:#fff;color:#211d17;font:10px/1.4 Arial,Helvetica,sans-serif}
+.receipt{width:74mm;margin:0 auto;padding:2mm 0}
+.brand{text-align:center;font-size:8px;font-weight:700;letter-spacing:.08em;margin:0 0 3px}
+h1{text-align:center;font-size:16px;margin:0 0 3px}
+.meta{text-align:center;color:#62584b;font-size:8px;margin:0 0 8px;overflow-wrap:anywhere}
+.rule{border:0;border-top:1px dashed #81786c;margin:7px 0}
 table{width:100%;border-collapse:collapse;table-layout:fixed}
-th,td{border-bottom:1px solid #e4d5c0;text-align:left;padding:6px 10px 6px 0;vertical-align:top;overflow-wrap:anywhere}
-th{width:32%;font-weight:400;color:#655b4e}
-td{font-variant-numeric:tabular-nums}
-.qr{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:18px;break-inside:avoid}
-.qr img{width:34mm;height:34mm;object-fit:contain}
-.qr p{margin:0 0 5px}
-.qr strong{font-family:monospace;font-size:11px;overflow-wrap:anywhere}
-@media screen{body{background:#f4ede3;padding:18px}.record{background:white;padding:14mm;min-height:297mm;box-shadow:0 1px 5px #0002}}
-@media print{.record{max-width:none}}
-</style>
-</head>
-<body>
-<main class="record">
-<header>
-<div><p class="brand">SURE HEALTH · EASTERN RYSE SPECIALIST HOSPITAL</p><h1>${escapeHtml(title)}</h1><p class="sub">Official financial record</p></div>
-<div class="ref"><p>Record ID</p><strong>${escapeHtml(id)}</strong><p>Printed ${escapeHtml(timestamp(new Date().toISOString()))}</p></div>
-</header>
-<h2>${escapeHtml(title)} details</h2>
+th,td{padding:4px 0;border-bottom:1px dotted #d5cec3;vertical-align:top;overflow-wrap:anywhere}
+th{width:37%;text-align:left;color:#655b4e;font-weight:400;padding-right:4px}
+td{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.qr{text-align:center;margin:10px auto 4px;break-inside:avoid}
+.qr img{display:block;width:28mm;height:28mm;object-fit:contain;margin:0 auto 4px}
+.qr strong{font:700 9px monospace;overflow-wrap:anywhere}
+.footer{text-align:center;font-size:8px;color:#62584b;margin-top:8px}
+@media screen{body{margin:0 auto;padding:8px 0}.receipt{border:1px solid #e5e0d8;padding:5mm 3mm;box-shadow:0 2px 12px #0001}}
+</style></head><body>
+<main class="receipt">
+<p class="brand">SURE HEALTH · EASTERN RYSE SPECIALIST HOSPITAL</p>
+<h1>${escapeHtml(title)}</h1>
+<p class="meta">FINANCIAL RECORD · ${escapeHtml(timestamp(new Date().toISOString()))}</p>
+<hr class="rule"/>
 <table><tbody>${fields}</tbody></table>
-<div class="qr"><img src="${qrDataUrl}" alt="Scannable record QR"/><div><p>Scan at reception</p><strong>${escapeHtml(id)}</strong></div></div>
-</main>
-<script>window.addEventListener("load",()=>{window.focus();window.print()})</script>
+<div class="qr"><img src="${qrDataUrl}" alt="Scannable record QR"/><strong>${escapeHtml(id)}</strong><p>Scan at reception</p></div>
+<hr class="rule"/><p class="footer">Keep this slip for your records.</p>
+</main><script>window.addEventListener("load",()=>{window.focus();window.print()})</script>
 </body></html>`;
-  const popup = window.open("", "_blank", "popup,width=980,height=1200");
+  const popup = window.open("", "_blank", "popup,width=420,height=900");
   if (!popup) return false;
   popup.opener = null;
   popup.document.open();
@@ -129,50 +119,59 @@ export async function downloadFinancialRecord(
   qrDataUrl: string,
 ) {
   const { jsPDF } = await import("jspdf");
-  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
-  const left = 16;
-  const right = 194;
-  let y = 16;
+  const contentRows = rows(record);
+  const lineRows = contentRows.map(([label, value]) => {
+    const lines = String(value || "-").match(/.{1,34}(?:\\s|$)|.{1,34}/g) || ["-"];
+    return { label, value: String(value || "-"), lines };
+  });
+  const height = Math.max(220, 52 + lineRows.reduce((sum, row) => sum + Math.max(7, row.lines.length * 4.5 + 2), 0) + 48);
+  const doc = new jsPDF({ unit: "mm", format: [80, height], compress: true });
+  const left = 5;
+  const right = 75;
+  let y = 9;
 
-  doc.setFont("times", "normal");
-  doc.setFontSize(9);
-  doc.text("SURE HEALTH · EASTERN RYSE SPECIALIST HOSPITAL", left, y);
-  doc.text("FINANCIAL RECORD", right, y, { align: "right" });
-  y += 8;
-  doc.setFontSize(17);
-  doc.text(record.record_type === "withdrawal" ? "Withdrawal record" : "Deposit record", left, y);
-  y += 6;
-  doc.setFontSize(9);
-  doc.text(`Record ID: ${record.record_id || record.internal_id}`, left, y);
-  doc.text(`Printed ${timestamp(new Date().toISOString())}`, right, y, { align: "right" });
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7);
+  doc.text("SURE HEALTH · EASTERN RYSE SPECIALIST HOSPITAL", 40, y, { align: "center" });
+  y += 7;
+  doc.setFontSize(13);
+  doc.text(record.record_type === "withdrawal" ? "Withdrawal receipt" : "Deposit receipt", 40, y, { align: "center" });
   y += 5;
-  doc.setDrawColor(42,35,24);
-  doc.setLineWidth(0.45);
-  doc.line(left,y,right,y);
-  y += 8;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.text("FINANCIAL RECORD", 40, y, { align: "center" });
+  y += 5;
+  doc.setDrawColor(120, 112, 100);
+  doc.setLineWidth(0.25);
+  doc.line(left, y, right, y);
+  y += 5;
 
-  doc.setFontSize(10);
-  for (const [label,value] of rows(record)) {
-    const labelWidth = 48;
-    const valueLines = doc.splitTextToSize(value || "-", 126) as string[];
-    const height = Math.max(6,valueLines.length*4.5);
-    if(y+height>255){doc.addPage();y=18;}
-    doc.setFont("times","normal");
-    doc.text(label,left,y);
-    doc.text(valueLines,left+labelWidth,y);
-    y += height;
-    doc.setDrawColor(228,213,192);
+  for (const row of lineRows) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(100, 91, 78);
+    doc.text(row.label, left, y);
+    const valueLines = doc.splitTextToSize(row.value, 43) as string[];
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(35, 31, 25);
+    doc.text(valueLines, right, y, { align: "right" });
+    y += Math.max(7, valueLines.length * 4 + 2);
+    doc.setDrawColor(220, 212, 200);
     doc.setLineWidth(0.12);
-    doc.line(left,y-2,right,y-2);
+    doc.line(left, y - 2, right, y - 2);
   }
 
-  if(y+42>275){doc.addPage();y=18;} else y+=6;
-  doc.addImage(qrDataUrl,"PNG",right-32,y,32,32);
-  doc.setFontSize(8);
-  doc.text("Scan at reception",right,y+36,{align:"right"});
-  doc.setFont("courier","bold");
-  doc.text(record.record_id || String(record.internal_id),right,y+41,{align:"right"});
+  y += 3;
+  doc.addImage(qrDataUrl, "PNG", 26, y, 28, 28);
+  y += 31;
+  doc.setFont("courier", "bold");
+  doc.setFontSize(7);
+  doc.text(record.record_id || String(record.internal_id), 40, y, { align: "center" });
+  y += 5;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.text("Scan at reception · Keep this slip for your records.", 40, y, { align: "center", maxWidth: 68 });
 
-  const safe = filename.replace(/[^a-zA-Z0-9._-]/g,"-");
+  const safe = filename.replace(/[^a-zA-Z0-9._-]/g, "-");
   doc.save(safe);
 }
