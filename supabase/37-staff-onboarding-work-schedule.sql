@@ -1048,7 +1048,7 @@ begin
     raise exception 'Set up the authenticator first';
   end if;
   if not public.sh_admin_check_code_limited(p_code) then
-    return json_build_object('verified',false,'message','Authenticator code is incorrect or temporarily locked. Five failed attempts trigger a 15-minute lock.');
+    return (public.sh_admin_status()::jsonb || jsonb_build_object('message','Authenticator code is incorrect or temporarily locked. Five failed attempts trigger a 15-minute lock.'))::json;
   end if;
   update public.staff_security
   set verified_until=now()+interval '12 hours',verified_shift_day=public.sh_admin_current_shift_day()
