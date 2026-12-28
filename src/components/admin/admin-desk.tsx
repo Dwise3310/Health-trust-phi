@@ -133,7 +133,7 @@ type StaffRow = {
   totp_enabled?: boolean;
   must_change_password?: boolean;
 };
-type InviteRow = { id: number; email: string; role_name: string; accepted: boolean; created_at: string };
+type InviteRow = { id: number; email: string; role_name: string; accepted: boolean; created_at: string; access_code_ready?: boolean };
 type RolesPayload = { roles: RoleRow[]; staff: StaffRow[]; invites: InviteRow[] };
 type VisitSearchRow = {
   appointment_id: number;
@@ -2200,7 +2200,7 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
           <div key={inviteRow.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-2 text-sm">
             <div className="min-w-0">
               <span className="block break-all font-semibold">{inviteRow.email}</span>
-              <span className="block text-xs text-muted">{inviteRow.role_name} · awaiting first sign-in · created {when(inviteRow.created_at)}</span>
+              <span className="block text-xs text-muted">{inviteRow.role_name} · {inviteRow.access_code_ready === false ? "legacy invite · reissue with access code" : "awaiting first sign-in"} · created {when(inviteRow.created_at)}</span>
             </div>
             {superAdmin ? <button type="button" className="text-sm font-semibold text-danger" onClick={() => void cancelInvite(inviteRow.id)}>Cancel invitation</button> : null}
           </div>
