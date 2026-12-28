@@ -48,10 +48,6 @@ export function AdminApp() {
       setPhase("closed");
       return;
     }
-    if (next.must_change_password) {
-      setPhase("password");
-      return;
-    }
     if (!next.totp_enabled) {
       setPhase("enroll");
       if (!enrolledSecret) {
@@ -59,6 +55,10 @@ export function AdminApp() {
         setSecret(enroll.secret);
         setQr(await QRCode.toDataURL(enroll.otpauth, { margin: 1, width: 220 }));
       }
+      return;
+    }
+    if (next.must_change_password) {
+      setPhase("password");
       return;
     }
     if (!next.verified) {
