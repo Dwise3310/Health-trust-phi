@@ -280,12 +280,12 @@ export function AdminApp() {
             {useExistingAccount ? (
               <>
                 <PasswordField id="admin-existing-password" label="Current password" value={existingPassword} onChange={setExistingPassword} autoComplete="current-password" />
-                <PasswordField id="admin-invite-code" label="Invitation access code (if invited)" value={accessCode} onChange={setAccessCode} autoComplete="off" />
+                <PasswordField id="admin-invite-code" label="Invitation access code (if invited)" value={accessCode} onChange={setAccessCode} autoComplete="off" minLength={12} required={false} />
                 <p className="text-xs text-muted">Super admin and already-active staff can leave the invitation code blank. Newly invited existing members must enter the code they received.</p>
               </>
             ) : (
               <>
-                <PasswordField id="admin-first-access-code" label="One-time invitation access code" value={accessCode} onChange={setAccessCode} autoComplete="off" />
+                <PasswordField id="admin-first-access-code" label="One-time invitation access code" value={accessCode} onChange={setAccessCode} autoComplete="off" minLength={12} />
                 <p className="text-xs text-muted">This option is for a new staff account. If this email already has a Sure Health account, choose Existing account.</p>
               </>
             )}
