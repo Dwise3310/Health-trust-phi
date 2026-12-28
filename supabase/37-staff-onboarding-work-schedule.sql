@@ -795,3 +795,16 @@ begin
   perform public.sh_admin_audit('role_delete',role_name);
 end;
 $function$;
+
+-- Disable the legacy direct-provision path. All new staff must redeem a hashed,
+-- one-time invitation code through the new onboarding flow.
+create or replace function public.sh_admin_provision(p_email text,p_password text,p_role_id bigint)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+begin
+  raise exception 'Direct staff provisioning is disabled. Create an invitation with sh_admin_invite and a one-time access code.';
+end;
+$function$;
