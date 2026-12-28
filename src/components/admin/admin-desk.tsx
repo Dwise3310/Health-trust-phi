@@ -133,21 +133,25 @@ type StaffRow = {
 type InviteRow = { id: number; email: string; role_name: string; accepted: boolean; created_at: string };
 type RolesPayload = { roles: RoleRow[]; staff: StaffRow[]; invites: InviteRow[] };
 type VisitSearchRow = {
-  internal_id: number;
-  visit_id: string;
+  appointment_id: number;
+  desk_id: number | null;
+  public_reference: string | null;
+  visit_id: string | null;
   user_id: string;
   member: string;
   email: string;
   phone: string;
-  account_id: string;
-  visit_type: string;
+  account_number: string;
+  tier: string;
+  kind: string;
   duration_min: number;
   scheduled_at: string;
   health_cost: number;
   status: string;
-  notes: string | null;
+  notes: string;
+  detail: string;
   created_at: string;
-  desk_request_id: number | null;
+  handled_at: string | null;
 };
 type CodeUse = { percent: number; note: string | null; staff: string | null; at: string };
 type CardHit = {
@@ -984,30 +988,30 @@ function QueuePane({ kind }: { kind: string }) {
           {visitResults.length === 0 ? <p className="text-sm text-muted">No visits match that ID or account.</p> : null}
           <ul className="grid">
             {visitResults.map((visit) => (
-              <li key={visit.internal_id} className="border-b border-border py-3">
-                <button type="button" className="grid w-full gap-1 text-left sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" onClick={() => setExpandedVisit((current) => current === visit.internal_id ? null : visit.internal_id)}>
+              <li key={visit.appointment_id} className="border-b border-border py-3">
+                <button type="button" className="grid w-full gap-1 text-left sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" onClick={() => setExpandedVisit((current) => current === visit.appointment_id ? null : visit.appointment_id)}>
                   <span className="grid min-w-0 gap-1">
-                    <span className="font-semibold">{visit.member} · {visit.visit_type === "audio" ? "Audio call" : "Physical visit"}</span>
+                    <span className="font-semibold">{visit.member} · {visit.kind === "audio" ? "Audio call" : "Physical visit"}</span>
                     <span className="break-all font-mono text-xs text-muted">{visit.visit_id}</span>
-                    <span className="text-xs text-muted">{visit.account_id || "No funding account"} · {visit.email}</span>
+                    <span className="text-xs text-muted">{visit.account_number || "No funding account"} · {visit.email}</span>
                   </span>
-                  <span className={`text-sm font-semibold ${visit.status === "done" ? "text-ok" : visit.status === "cancelled" ? "text-danger" : "text-muted"}`}>{visit.status} · {expandedVisit === visit.internal_id ? "Hide" : "Details"}</span>
+                  <span className={`text-sm font-semibold ${visit.status === "done" ? "text-ok" : visit.status === "cancelled" ? "text-danger" : "text-muted"}`}>{visit.status} · {expandedVisit === visit.appointment_id ? "Hide" : "Details"}</span>
                 </button>
-                {expandedVisit === visit.internal_id ? (
+                {expandedVisit === visit.appointment_id ? (
                   <div className="mt-3 grid gap-2 rounded-xl border border-border p-3 text-sm">
                     <p>Scheduled: {when(visit.scheduled_at)}</p>
                     <p>Duration: {visit.duration_min} minutes</p>
                     <p>Amount: {money(Number(visit.health_cost))}</p>
                     <p>Visit ID: <span className="font-mono">{visit.visit_id}</span></p>
-                    <p>Funding account: <span className="font-mono">{visit.account_id || "-"}</span></p>
+                    <p>Funding account: <span className="font-mono">{visit.account_number || "-"}</span></p>
                     <p>Email: {visit.email || "-"}</p>
                     <p>Phone: {visit.phone || "-"}</p>
                     <p>Notes: {visit.notes || "-"}</p>
                     <p>Booked: {when(visit.created_at)}</p>
-                    {visit.desk_request_id && (visit.status === "scheduled" || visit.status === "confirmed") ? (
+                    {visit.desk_id && (visit.status === "scheduled" || visit.status === "confirmed" || visit.status === "open") ? (
                       <div className="flex flex-wrap gap-3 border-t border-border pt-3">
-                        {visit.status === "scheduled" || visit.status === "open" ? <button type="button" className="font-semibold text-primary" onClick={() => void act(visit.desk_request_id!, "confirmed")}>Confirm visit</button> : null}
-                        {visit.status === "confirmed" ? <button type="button" className="font-semibold text-primary" onClick={() => void act(visit.desk_request_id!, "done")}>Mark done</button> : null}
+                        {visit.status === "scheduled" || visit.status === "open" ? <button type="button" className="font-semibold text-primary" onClick={() => void act(visit.desk_id!, "confirmed")}>Confirm visit</button> : null}
+                        {visit.status === "confirmed" ? <button type="button" className="font-semibold text-primary" onClick={() => void act(visit.desk_id!, "done")}>Mark done</button> : null}
                       </div>
                     ) : null}
                   </div>
@@ -1381,28 +1385,36 @@ function ReceptionPane() {
     };
   }
 
-  const lookupOrder = useCallback(async (value: string) => {
-    const raw = value.trim().toUpperCase();
-    const orderMatch = raw.match(/SHO-[0-9]{6}-[A-F0-9]{8}/);
-    const input = orderMatch?.[0] || raw.replace(/\s+/g, "");
+  const lookupReference = useCallback(async (value: string) => {
+    const input = value.trim().toUpperCase().replace(/\s+/g, "");
     if (!input) {
-      toast("Enter or scan an order number.");
+      toast("Enter or scan a pharmacy order, withdrawal or deposit ID.");
       return;
     }
     setOrderNumber(input);
     setOrderBusy(true);
     setScannerError(null);
+    setOrderHit(null);
+    setFinancialHit(null);
     try {
-      const result = await rpc<PharmacyOrderHit>("sh_admin_lookup_order", { p_order_number: input });
-      setOrderHit(result);
+      if (input.startsWith("SHW-")) {
+        const result = await rpc<FinancialRecord>("sh_admin_lookup_withdrawal", { p_withdrawal_id: input });
+        setFinancialHit(result);
+      } else if (input.startsWith("SHD-")) {
+        const result = await rpc<FinancialRecord>("sh_admin_lookup_deposit", { p_deposit_id: input });
+        setFinancialHit(result);
+      } else {
+        const result = await rpc<PharmacyOrderHit>("sh_admin_lookup_order", { p_order_number: input });
+        setOrderHit(result);
+      }
     } catch (error) {
       setOrderHit(null);
-      toast(error instanceof Error ? error.message : "No pharmacy order matched that number");
+      setFinancialHit(null);
+      toast(error instanceof Error ? error.message : "No matching record was found");
     } finally {
       setOrderBusy(false);
     }
   }, [toast]);
-
   useEffect(() => {
     if (!scannerOpen) return;
 
@@ -1632,6 +1644,44 @@ function ReceptionPane() {
         {scannerError ? <p className="text-sm text-danger" role="alert">{scannerError}</p> : null}
         <p className="text-xs text-muted">A handheld scanner can also type the order number into the field above.</p>
 
+        {financialHit ? (
+          <div className="grid gap-3 rounded-xl border border-border p-4 text-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="grid gap-1">
+                <p className="font-mono font-semibold">{financialHit.record_id || `${financialHit.record_type}-${financialHit.internal_id}`}</p>
+                <p className="font-semibold">{financialHit.member}</p>
+                <p className="text-xs text-muted">{financialHit.email} {financialHit.phone ? `· ${financialHit.phone}` : ""}</p>
+                <p className="text-xs text-muted">Funding account {financialHit.account_id || "-"}</p>
+              </div>
+              <p className={`text-sm uppercase ${recordStatusClass(financialHit.status)}`}>
+                {financialHit.status === "successful" ? "SUCCESSFUL" : financialHit.status === "rejected" ? "REJECTED" : financialHit.status.toUpperCase()}
+              </p>
+            </div>
+            <div className="grid gap-1 border-t border-border pt-3">
+              <p className="font-semibold tabular-nums">{money(Number(financialHit.amount))}</p>
+              <p className="text-xs text-muted">{financialHit.record_type === "withdrawal" ? "Withdrawal" : "Deposit"} · {when(financialHit.created_at)}</p>
+              {financialHit.bank_name ? <p>Bank: {financialHit.bank_name}</p> : null}
+              {financialHit.bank_account_name ? <p>Account name: {financialHit.bank_account_name}</p> : null}
+              {financialHit.bank_account ? <p>Bank account: {financialHit.bank_account}</p> : null}
+              {financialHit.transaction_id ? <p>Wallet transaction: {financialHit.transaction_id}</p> : null}
+              {financialHit.handled_at ? <p>Handled: {when(financialHit.handled_at)} · {financialHit.handled_by || "System"}</p> : null}
+              {financialHit.detail ? <p className="whitespace-pre-wrap text-muted">{financialHit.detail}</p> : null}
+              {financialHit.note && financialHit.note !== financialHit.detail ? <p className="text-muted">Note: {financialHit.note}</p> : null}
+            </div>
+            <div className="flex flex-wrap gap-3 border-t border-border pt-3">
+              <button type="button" className="font-semibold text-primary" onClick={async () => {
+                const code = await QRCode.toDataURL(financialHit.record_id || String(financialHit.internal_id), { width: 512, margin: 4, errorCorrectionLevel: "H" });
+                if (!printFinancialRecord(financialHit,code)) toast("Allow pop-ups to print this record.");
+              }}>Print record</button>
+              <button type="button" className="font-semibold text-primary" onClick={async () => {
+                try {
+                  const code = await QRCode.toDataURL(financialHit.record_id || String(financialHit.internal_id), { width: 512, margin: 4, errorCorrectionLevel: "H" });
+                  await downloadFinancialRecord(financialHit,`${financialHit.record_type}-${financialHit.record_id || financialHit.internal_id}.pdf`,code);
+                } catch (error) { toast(error instanceof Error ? error.message : "Could not create PDF"); }
+              }}>Download record</button>
+            </div>
+          </div>
+        ) : null}
         {orderHit ? (
           <div className="grid gap-3 rounded-xl border border-border p-4 text-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2315,7 +2365,7 @@ function LogoPane() {
 
     if (mime === "image/svg+xml") {
       const source = await file.text();
-      if (/<script|<foreignObject|on[a-z]+\\s*=|javascript:/i.test(source)) {
+      if (/<script|<foreignObject|on[a-z]+\s*=|javascript:/i.test(source)) {
         toast("This SVG contains active content. Export a clean SVG or upload a PNG.");
         return;
       }
