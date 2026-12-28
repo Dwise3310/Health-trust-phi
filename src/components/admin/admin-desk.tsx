@@ -1398,6 +1398,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
     setHit(null); setCard(null); setVisitHit(null); setOrderHit(null); setFinancialHit(null);
     try {
       if (scanned) await audit("qr_scan",input);
+      await audit("lookup",input);
       if (input.startsWith("SH-")) {
         const result = await rpc<CodeHit>("sh_admin_lookup_code",{p_code:input});
         setHit(result); await loadUses(result.code || input); setTab("care");
@@ -1408,13 +1409,13 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
         setTab("overview");
       } else if (input.startsWith("SHW-")) {
         setFinancialHit(await rpc<FinancialRecord>("sh_admin_lookup_withdrawal",{p_withdrawal_id:input}));
-        await audit("lookup","Withdrawal " + input); setTab("overview");
+        setTab("overview");
       } else if (input.startsWith("SHD-")) {
         setFinancialHit(await rpc<FinancialRecord>("sh_admin_lookup_deposit",{p_deposit_id:input}));
-        await audit("lookup","Deposit " + input); setTab("overview");
+        setTab("overview");
       } else if (input.startsWith("SHO-")) {
         setOrderHit(await rpc<PharmacyOrderHit>("sh_admin_lookup_order",{p_order_number:input}));
-        await audit("lookup","Pharmacy order " + input); setTab("overview");
+        setTab("overview");
       } else {
         throw new Error("Unknown reference. Supported prefixes: SH-, SC-, SHO-, SHW- and SHD-.");
       }
