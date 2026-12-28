@@ -1889,6 +1889,7 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
   const [totpCode, setTotpCode] = useState("");
   const [rotatedCode, setRotatedCode] = useState("");
   const [rotating, setRotating] = useState(false);
+  const selectedStaff = data?.staff.find((staff) => staff.email === picked) || null;
 
   async function load() {
     try {
@@ -2149,25 +2150,20 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
         <h2 className="text-lg font-semibold">Staff with access</h2>
         {(data?.staff || []).length === 0 ? <p className="text-sm text-muted">No staff accounts are assigned.</p> : null}
         {(data?.staff || []).map((staff) => (
-          <div key={staff.user_id} className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-3 text-sm">
-            <button type="button" className="min-w-0 text-left" onClick={() => void openPerson(staff.email, staff.role_id)}>
-              <span className="block font-semibold">{staff.name}</span>
-              <span className="block break-all text-xs text-muted">{staff.email} · {staff.role_name}</span>
-              <span className="mt-1 flex flex-wrap gap-2 text-[11px]">
+          <div key={staff.user_id} className="grid gap-3 border-b border-border py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+            <div className="min-w-0">
+              <p className="font-semibold">{staff.name}</p>
+              <p className="mt-0.5 break-all text-xs text-muted">{staff.email}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                <span>{staff.role_name}</span>
                 <span className={staff.active ? "font-bold text-ok" : "font-bold text-danger"}>{staff.active ? "ACTIVE" : "PAUSED"}</span>
                 <span className={staff.totp_enabled ? "text-ok" : "text-amber-600 dark:text-amber-400"}>{staff.totp_enabled ? "2FA enrolled" : "2FA not set up"}</span>
                 {staff.must_change_password ? <span className="font-semibold text-amber-600 dark:text-amber-400">Temporary password active</span> : null}
-              </span>
-            </button>
-            {superAdmin ? (
-              <div className="flex flex-wrap gap-3">
-                <button type="button" className="font-semibold text-primary" onClick={() => void rpc("sh_admin_set_staff", { p_user_id: staff.user_id, p_active: !staff.active }).then(load).catch((error) => toast(error.message))}>
-                  {staff.active ? "Pause" : "Restore"}
-                </button>
-                <button type="button" className="font-semibold text-primary" onClick={() => void resetAuthenticator(staff.user_id)}>Reset 2FA</button>
-                <button type="button" className="font-semibold text-danger" onClick={() => void revokeStaff(staff.email)}>Revoke</button>
               </div>
-            ) : null}
+            </div>
+            <button type="button" className="w-fit rounded-full border border-border px-4 py-2 text-sm font-semibold transition-colors hover:bg-card" onClick={() => void openPerson(staff.email,staff.role_id)}>
+              Manage staff
+            </button>
           </div>
         ))}
       </section>
@@ -2188,10 +2184,20 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
 
       {picked ? (
         <section className="grid gap-3 border-t border-border pt-5 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">{picked}</h2>
-            <button type="button" className="text-sm text-muted" onClick={() => {setPicked(null);setRotatedCode("");}}>Close staff record</button>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+            <div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-wide text-muted">Staff access record</p><h2 className="mt-1 break-all text-lg font-semibold">{picked}</h2>
+              {selectedStaff ? <p className="mt-1 text-xs text-muted">{selectedStaff.name} · {selectedStaff.role_name} · {selectedStaff.active ? "Active" : "Paused"}</p> : <p className="mt-1 text-xs text-muted">Pending invitation</p>}
+            </div>
+            <button type="button" className="shrink-0 rounded-full border border-border px-3 py-2 text-sm text-muted hover:text-fg" onClick={() => {setPicked(null);setRotatedCode("");}}>Close record</button>
           </div>
+
+          {superAdmin && selectedStaff ? (
+            <div className="flex flex-wrap gap-3 border-b border-border pb-4">
+              <button type="button" className="rounded-full border border-border px-4 py-2 text-sm font-semibold" onClick={() => void rpc("sh_admin_set_staff",{p_user_id:selectedStaff.user_id,p_active:!selectedStaff.active}).then(load).catch((error)=>toast(error.message))}>{selectedStaff.active ? "Pause access" : "Restore access"}</button>
+              <button type="button" className="rounded-full border border-border px-4 py-2 text-sm font-semibold" onClick={() => void resetAuthenticator(selectedStaff.user_id)}>Reset 2FA</button>
+              <button type="button" className="rounded-full border border-danger/40 px-4 py-2 text-sm font-semibold text-danger" onClick={() => void revokeStaff(selectedStaff.email)}>Revoke access</button>
+            </div>
+          ) : null}
 
           {superAdmin ? (
             <form className="grid max-w-lg gap-2" onSubmit={(event) => void saveAccess(event)}>
@@ -2226,8 +2232,7 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
                   }}>Copy temporary code</button>
                 </div>
               ) : null}
-              <button type="button" className="w-fit text-xs font-semibold text-danger" onClick={() => void revokeStaff(picked)}>Revoke staff access</button>
-              <p className="text-xs text-muted">Revoking staff access does not delete the member account, wallet, transactions or clinical history.</p>
+              <p className="text-xs text-muted">A rotated code replaces the old temporary password. The staff member must set a new private password at their next sign-in. Existing passwords are never displayed.</p>
             </form>
           ) : null}
 
