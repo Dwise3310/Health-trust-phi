@@ -21,10 +21,10 @@ type Cashback = { amount: number; note: string | null; created_at: string };
 
 function rateLine(you: TierId | null) {
   if (!you) {
-    return "Rates follow your plan. Once you hold a plan you earn a percent of what they pay, up to 15 percent Prime to Prime.";
+    return "Your rate depends on the active plan you hold when a referred member buys. You need a live plan at the time of purchase to earn cashback, up to 15% Prime to Prime.";
   }
   const r = REFERRAL_PERCENT[you];
-  return `As ${TIERS[you].short} you earn ${r.base}% when they buy Base, ${r.plus}% Plus, and ${r.prime}% Prime.`;
+  return `While your ${TIERS[you].short} plan is active, you earn ${r.base}% when they buy Base, ${r.plus}% Plus, and ${r.prime}% Prime.`;
 }
 
 export default function ReferralDashPage() {
@@ -127,7 +127,7 @@ export default function ReferralDashPage() {
   return (
     <main className="grid gap-8">
       <PageHeader eyebrow="Account" title="Referrals">
-        {rateLine(tier)} Cashback lands in Health when they buy a plan.
+        {rateLine(tier)} Cashback is credited to Health when they buy a plan while your membership is active.
       </PageHeader>
 
       <section className="grid gap-2">

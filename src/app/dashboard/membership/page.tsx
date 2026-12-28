@@ -124,7 +124,7 @@ export default function MembershipPage() {
                 </div>
                 <div>
                   <dt className="text-xs text-muted">Care Quota</dt>
-                  <dd className="font-semibold">100% on purchase</dd>
+                  <dd className="font-semibold">100% less active code balances</dd>
                 </div>
                 <div>
                   <dt className="text-xs text-muted">Quota cycles</dt>
