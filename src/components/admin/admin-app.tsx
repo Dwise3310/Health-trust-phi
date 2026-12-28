@@ -11,6 +11,7 @@ import { AdminDesk } from "@/components/admin/admin-desk";
 import type { AdminStatus } from "@/lib/admin";
 import { HOSPITAL } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/client";
+import { signInWithPassword } from "@/lib/auth/sign-in-with-password";
 
 type Phase = "boot" | "login" | "check_email" | "accept_invite" | "password" | "enroll" | "code" | "desk" | "blocked" | "closed";
 
@@ -117,11 +118,7 @@ export function AdminApp() {
     setBusy(true);
     try {
       if (useExistingAccount) {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password: existingPassword,
-        });
-        if (error) throw new Error(error.message);
+        await signInWithPassword(email, existingPassword);
         let next = await rpc<AdminStatus>("sh_admin_status");
         if (!next.allowed) {
           if (!accessCode.trim()) throw new Error("This email has a pending staff invitation. Enter its access code to accept it.");
