@@ -1377,6 +1377,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
   const videoRef = useRef<HTMLVideoElement|null>(null);
   const [schedule,setSchedule] = useState<WorkSchedule|null>(null);
   const [scheduleBusy,setScheduleBusy] = useState(false);
+  const [scheduleError,setScheduleError] = useState<string|null>(null);
   const [scheduleSaving,setScheduleSaving] = useState(false);
 
   const loadUses = useCallback(async (value:string) => {
@@ -1490,11 +1491,15 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
 
   async function loadSchedule() {
     setScheduleBusy(true);
+    setScheduleError(null);
     try {
       const row = await rpc<WorkSchedule>("sh_admin_work_schedule");
       setSchedule({...row,start_time:row.start_time?.slice(0,5)||"08:00",end_time:row.end_time?.slice(0,5)||"17:00"});
-    } catch (error) { toast(error instanceof Error ? error.message : "Could not load work schedule"); }
-    finally { setScheduleBusy(false); }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not load work schedule";
+      setScheduleError(message);
+      toast(message);
+    } finally { setScheduleBusy(false); }
   }
 
   async function saveSchedule() {
@@ -1684,7 +1689,7 @@ function ReceptionPane({ superAdmin }: { superAdmin: boolean }) {
 
       {tab==="schedule"&&superAdmin ? <section className="grid max-w-2xl gap-5">
         <div><h2 className="text-xl font-semibold">Staff work schedule</h2><p className="mt-1 text-sm text-muted">Set when non-super-admin staff can access the desk. Super admin access remains available outside this window.</p></div>
-        {scheduleBusy||!schedule?<HeartbeatLoader label="Loading work schedule"/>:<>
+        {scheduleBusy?<HeartbeatLoader label="Loading work schedule"/>:scheduleError?<div className="grid gap-3 rounded-2xl border border-danger/30 p-4"><p className="text-sm text-danger">{scheduleError}</p><p className="text-xs text-muted">The work-schedule database migration may be missing. Do not enable schedule enforcement until this page loads successfully.</p><button type="button" className="w-fit rounded-full border border-border px-4 py-2 text-sm font-semibold" onClick={()=>void loadSchedule()}>Retry loading schedule</button></div>:!schedule?<div className="grid gap-3 rounded-2xl border border-border p-4"><p className="text-sm text-muted">Work schedule is not available yet.</p><button type="button" className="w-fit rounded-full border border-border px-4 py-2 text-sm font-semibold" onClick={()=>void loadSchedule()}>Load schedule</button></div>:<>
           <div className="flex items-start justify-between gap-4 border-y border-border py-4"><div><p className="font-semibold">Automatic access window</p><p className="mt-1 text-xs text-muted">When enabled, staff are signed out at closing and cannot unlock the desk until the next scheduled opening.</p></div>
             <label className="flex shrink-0 items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={schedule.enabled} onChange={(event)=>setSchedule({...schedule,enabled:event.target.checked})}/>Enabled</label></div>
           <label className="grid gap-1 text-sm">Time zone<select value={schedule.timezone} onChange={(event)=>setSchedule({...schedule,timezone:event.target.value})} className="rounded-xl border border-border bg-bg px-3 py-2.5"><option value="Africa/Lagos">Africa/Lagos · Nigeria</option><option value="Europe/Amsterdam">Europe/Amsterdam</option><option value="UTC">UTC</option></select></label>
