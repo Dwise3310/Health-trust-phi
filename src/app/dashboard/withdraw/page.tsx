@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Clock3, Copy, X } from "lucide-react";
+import { ArrowUpRight, Copy, X } from "lucide-react";
 import { ActionButton } from "@/components/action-button";
 import { WithdrawalIdQr } from "@/components/withdrawal-id-qr";
 import { NavLink } from "@/components/nav-link";
@@ -462,8 +462,7 @@ export default function WithdrawPage() {
               <section className="py-5">
                 <h3 className="text-sm font-semibold">Payout details</h3>
                 <dl className="mt-3 divide-y divide-border border-y border-border text-sm">
-                  <div className="flex justify-between gap-5 py-3"><dt className="text-muted">Bank</dt><dd className="text-right font-medium">{selectedWithdrawal.detail?.split(" ").slice(0, 1).join("") || "Not recorded"}</dd></div>
-                  <div className="flex justify-between gap-5 py-3"><dt className="text-muted">Destination</dt><dd className="max-w-[65%] break-words text-right font-medium">{selectedWithdrawal.detail || "Bank details unavailable"}</dd></div>
+                  <div className="flex justify-between gap-5 py-3"><dt className="text-muted">Bank account</dt><dd className="max-w-[65%] break-words text-right font-medium">{selectedWithdrawal.detail || "Bank details unavailable"}</dd></div>
                 </dl>
               </section>
 
