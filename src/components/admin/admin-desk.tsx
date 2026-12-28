@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HeartbeatLoader } from "@/components/heartbeat-loader";
 import { StatusChip, statusTone } from "@/components/ui";
 import { useToast } from "@/components/toast";
@@ -136,7 +136,62 @@ type NotificationEventSetting = {
   description: string;
   in_app_enabled: boolean;
   email_enabled: boolean;
+  browser_enabled: boolean;
   sort_order: number;
+};
+
+type PharmacyOrderItem = {
+  sku: string | null;
+  name: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+};
+
+type PharmacyOrderRow = {
+  id: number;
+  order_number: string;
+  user_id: string;
+  member: string;
+  email: string;
+  phone: string;
+  tier: string;
+  items: PharmacyOrderItem[];
+  item_count: number;
+  amount: number;
+  status: string;
+  member_status: string;
+  fulfill: "pickup" | "delivery";
+  carrier: string | null;
+  tracking_ref: string | null;
+  ship_phone: string | null;
+  ship_state: string | null;
+  ship_address: string | null;
+  ship_landmark: string | null;
+  note: string | null;
+  created_at: string;
+};
+
+type PharmacyOrderHit = {
+  id: number;
+  order_number: string;
+  created_at: string;
+  fulfill: "pickup" | "delivery";
+  status: string;
+  member_status: string;
+  amount: number;
+  carrier: string | null;
+  tracking_ref: string | null;
+  ship_phone: string | null;
+  ship_state: string | null;
+  ship_address: string | null;
+  ship_landmark: string | null;
+  note: string | null;
+  member: string;
+  email: string;
+  phone: string;
+  tier: string;
+  items: PharmacyOrderItem[];
 };
 
 const QUEUE_COPY: Record<string, { title: string; lead: string; done: string; extra?: string }> = {
@@ -238,10 +293,11 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
 
         <div key={section} className="tab-in">
           {section === "analytics" ? <AnalyticsPane /> : null}
-          {section === "withdraw" || section === "visit" || section === "pharmacy" || section === "card" || section === "enquiry" || section === "deletion" ? (
+          {section === "withdraw" || section === "visit" || section === "card" || section === "enquiry" || section === "deletion" ? (
             <QueuePane kind={section} />
           ) : null}
-          {section === "reception" ? <ReceptionPane /> : null}
+          {section === "pharmacy" ? <PharmacyOrdersPane /> : null}
+          {section === "reception" ? <ReceptionPane /> : null>
           {section === "patients" ? <PatientsPane /> : null}
           {section === "roles" ? <RolesPane superAdmin={Boolean(status.super)} /> : null}
           {section === "notifications" ? <NotificationsPane /> : null}
@@ -279,7 +335,7 @@ function NotificationsPane() {
 
   async function save(
     row: NotificationEventSetting,
-    patch: Partial<Pick<NotificationEventSetting, "in_app_enabled" | "email_enabled">>,
+    patch: Partial<Pick<NotificationEventSetting, "in_app_enabled" | "email_enabled" | "browser_enabled">>,
   ) {
     const next = { ...row, ...patch };
     setSavingKey(row.event_key);
@@ -288,6 +344,7 @@ function NotificationsPane() {
         p_event_key: row.event_key,
         p_in_app_enabled: next.in_app_enabled,
         p_email_enabled: next.email_enabled,
+        p_browser_enabled: next.browser_enabled,
       });
       setEvents((current) => current.map((item) => item.event_key === row.event_key ? next : item));
       toast("Notification setting saved");
@@ -305,14 +362,14 @@ function NotificationsPane() {
       <div>
         <h1 className="text-3xl">Notifications</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted">
-          Choose which account events should create an in-app alert or an email queue item. All channels start turned off. Members can also turn off email notices in their own Settings.
+          Choose which account events create an in-app alert, email queue item or browser push. Members must separately allow browser notifications on each device. Email choices are queued until a delivery service is connected.
         </p>
       </div>
 
       <div className="grid gap-2 border border-border p-4 text-sm">
         <p className="font-semibold">Email delivery status</p>
         <p className="text-muted">
-          Email choices are queued only. Actual sending is not active until a verified sender, email provider key and delivery worker are configured.
+          Email choices are queued only. Actual sending is not active until a verified sender, email provider key and delivery worker are configured. Browser push requires the member’s device permission.
         </p>
       </div>
 
@@ -346,6 +403,15 @@ function NotificationsPane() {
                     onChange={(e) => void save(event, { email_enabled: e.target.checked })}
                   />
                   Email queue
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={event.browser_enabled}
+                    disabled={savingKey === event.event_key}
+                    onChange={(e) => void save(event, { browser_enabled: e.target.checked })}
+                  />
+                  Browser push
                 </label>
               </div>
             </article>
@@ -646,6 +712,162 @@ function QueuePane({ kind }: { kind: string }) {
   );
 }
 
+function PharmacyOrdersPane() {
+  const { toast } = useToast();
+  const [rows, setRows] = useState<PharmacyOrderRow[]>([]);
+  const [filter, setFilter] = useState("open");
+  const [busy, setBusy] = useState(true);
+  const [carrier, setCarrier] = useState<Record<number, string>>({});
+  const [tracking, setTracking] = useState<Record<number, string>>({});
+
+  async function load(status = filter) {
+    setBusy(true);
+    try {
+      const result = await rpc<PharmacyOrderRow[]>("sh_admin_pharmacy_orders", { p_status: status });
+      setRows(Array.isArray(result) ? result : []);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not load pharmacy orders");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void load("open");
+    // Load the waiting queue once on entry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function fulfil(order: PharmacyOrderRow, status: string) {
+    const courier = carrier[order.id] || order.carrier || "";
+    const waybill = tracking[order.id] || order.tracking_ref || "";
+    if (status === "dispatched" && (!courier.trim() || !waybill.trim())) {
+      toast("Add the courier and waybill before dispatching this order.");
+      return;
+    }
+    try {
+      await rpc("sh_admin_fulfill_order", {
+        p_order_id: order.id,
+        p_status: status,
+        p_carrier: courier,
+        p_tracking: waybill,
+      });
+      toast(`Order ${order.order_number} updated`);
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not update this order");
+    }
+  }
+
+  return (
+    <section className="grid gap-4">
+      <div>
+        <h1 className="text-3xl">Pharmacy orders</h1>
+        <p className="mt-2 max-w-2xl text-sm text-muted">
+          One record per paid checkout. Open an order to review all products, quantities and delivery details before updating its progress.
+        </p>
+      </div>
+
+      <div className="flex gap-4 text-sm">
+        {(["open", "done", "all"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={filter === value}
+            className={filter === value ? "font-semibold text-fg" : "text-muted"}
+            onClick={() => {
+              setFilter(value);
+              void load(value);
+            }}
+          >
+            {value === "open" ? "Waiting" : value === "done" ? "Completed" : "All orders"}
+          </button>
+        ))}
+      </div>
+
+      {busy ? <HeartbeatLoader label="Loading pharmacy orders" /> : null}
+      {!busy && rows.length === 0 ? <p className="text-sm text-muted">No orders in this view.</p> : null}
+
+      <ul className="grid gap-3">
+        {rows.map((order) => {
+          const nextStep = order.member_status === "paid"
+            ? { status: "preparing", label: "Start preparing" }
+            : order.member_status === "preparing"
+              ? order.fulfill === "pickup"
+                ? { status: "ready", label: "Ready for pickup" }
+                : { status: "dispatched", label: "Dispatch order" }
+              : order.member_status === "ready" || order.member_status === "dispatched"
+                ? { status: "delivered", label: order.fulfill === "pickup" ? "Mark collected" : "Mark delivered" }
+                : null;
+
+          return (
+            <li key={order.id} className="grid gap-3 rounded-xl border border-border p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="font-mono text-sm font-semibold">{order.order_number}</p>
+                  <p className="mt-1 font-semibold">{order.member}</p>
+                  <p className="text-xs text-muted">{order.email} {order.phone ? `· ${order.phone}` : ""}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <StatusChip label={order.tier} tone={order.tier === "prime" ? "ok" : "muted"} />
+                  <StatusChip label={order.member_status} tone={statusTone(order.member_status)} />
+                </div>
+              </div>
+
+              <div className="grid gap-2 text-sm">
+                {order.items.map((item, index) => (
+                  <div key={item.sku || `${item.name}-${index}`} className="flex justify-between gap-3">
+                    <span>{item.name} × {item.quantity}</span>
+                    <span className="tabular-nums text-muted">{money(Number(item.line_total))}</span>
+                  </div>
+                ))}
+                <div className="mt-1 flex justify-between border-t border-border pt-2 font-semibold">
+                  <span>{order.item_count} units · {order.fulfill === "delivery" ? "Delivery" : "Pickup"}</span>
+                  <span className="tabular-nums">{money(Number(order.amount))}</span>
+                </div>
+              </div>
+
+              {order.fulfill === "delivery" ? (
+                <div className="grid gap-2 text-sm text-muted">
+                  <p>{[order.ship_phone,order.ship_state,order.ship_address,order.ship_landmark].filter(Boolean).join(" · ") || "No delivery details supplied"}</p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <input
+                      value={carrier[order.id] ?? order.carrier ?? ""}
+                      onChange={(event) => setCarrier((current) => ({ ...current, [order.id]: event.target.value }))}
+                      placeholder="Courier name"
+                      className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg"
+                      disabled={order.status === "done"}
+                    />
+                    <input
+                      value={tracking[order.id] ?? order.tracking_ref ?? ""}
+                      onChange={(event) => setTracking((current) => ({ ...current, [order.id]: event.target.value }))}
+                      placeholder="Waybill / tracking reference"
+                      className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg"
+                      disabled={order.status === "done"}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              <p className="text-xs text-muted">Placed {when(order.created_at)}{order.carrier ? ` · ${order.carrier}` : ""}{order.tracking_ref ? ` · waybill ${order.tracking_ref}` : ""}</p>
+
+              {nextStep && order.status !== "done" ? (
+                <button
+                  type="button"
+                  className="w-fit rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg"
+                  onClick={() => void fulfil(order,nextStep.status)}
+                >
+                  {nextStep.label}
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function infoRows(hit: CodeHit): SlipRow[] {
   return [
     { label: "Member", value: hit.member },
@@ -671,6 +893,12 @@ function ReceptionPane() {
   const [note, setNote] = useState("");
   const [cardCode, setCardCode] = useState("");
   const [card, setCard] = useState<CardHit | null>(null);
+  const [orderNumber, setOrderNumber] = useState("");
+  const [orderHit, setOrderHit] = useState<PharmacyOrderHit | null>(null);
+  const [orderBusy, setOrderBusy] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerError, setScannerError] = useState<string | null>(null);
+  const orderVideoRef = useRef<HTMLVideoElement | null>(null);
 
   async function loadUses(value: string) {
     try {
@@ -723,6 +951,123 @@ function ReceptionPane() {
     };
   }
 
+  const lookupOrder = useCallback(async (value: string) => {
+    const input = value.trim().toUpperCase().replace(/\\s/g,"");
+    if (!input) {
+      toast("Enter or scan an order number.");
+      return;
+    }
+    setOrderNumber(input);
+    setOrderBusy(true);
+    try {
+      const result = await rpc<PharmacyOrderHit>("sh_admin_lookup_order", { p_order_number: input });
+      setOrderHit(result);
+    } catch (error) {
+      setOrderHit(null);
+      toast(error instanceof Error ? error.message : "No pharmacy order matched that number");
+    } finally {
+      setOrderBusy(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    if (!scannerOpen) return;
+    let active = true;
+    let frame = 0;
+    let stream: MediaStream | null = null;
+
+    type BarcodeDetectorLike = {
+      detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>>;
+    };
+    type BarcodeDetectorConstructor = new (options: { formats: string[] }) => BarcodeDetectorLike;
+
+    async function startCamera() {
+      const browser = window as unknown as { BarcodeDetector?: BarcodeDetectorConstructor };
+      if (!navigator.mediaDevices?.getUserMedia || !browser.BarcodeDetector) {
+        setScannerError("Live QR scanning is not supported in this browser. You can still type the order number or use a handheld USB QR scanner.");
+        setScannerOpen(false);
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false,
+        });
+        if (!active) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        const video = orderVideoRef.current;
+        if (!video) throw new Error("Camera preview could not be opened");
+        video.srcObject = stream;
+        await video.play();
+        const detector = new browser.BarcodeDetector({ formats: ["qr_code"] });
+
+        const scan = async () => {
+          if (!active || !video.videoWidth) {
+            if (active) frame = requestAnimationFrame(() => void scan());
+            return;
+          }
+          try {
+            const codes = await detector.detect(video);
+            if (codes[0]?.rawValue) {
+              setScannerOpen(false);
+              void lookupOrder(codes[0].rawValue);
+              return;
+            }
+          } catch {
+            // Keep scanning while the camera refocuses.
+          }
+          if (active) frame = requestAnimationFrame(() => void scan());
+        };
+
+        frame = requestAnimationFrame(() => void scan());
+      } catch (error) {
+        setScannerError(error instanceof Error ? error.message : "Could not open the camera");
+        setScannerOpen(false);
+      }
+    }
+
+    void startCamera();
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      stream?.getTracks().forEach((track) => track.stop());
+    };
+  }, [scannerOpen, lookupOrder]);
+
+  function orderSlipRows(hitOrder: PharmacyOrderHit): SlipRow[] {
+    return [
+      { label: "Order number", value: hitOrder.order_number },
+      { label: "Member", value: hitOrder.member },
+      { label: "Email", value: hitOrder.email || "-" },
+      { label: "Phone", value: hitOrder.phone || hitOrder.ship_phone || "-" },
+      { label: "Plan", value: hitOrder.tier },
+      { label: "Placed", value: when(hitOrder.created_at) },
+      { label: "Fulfilment", value: hitOrder.fulfill },
+      { label: "Status", value: hitOrder.member_status },
+      { label: "Total", value: money(Number(hitOrder.amount)) },
+      { label: "Delivery address", value: hitOrder.ship_address || "-" },
+      { label: "State / landmark", value: [hitOrder.ship_state,hitOrder.ship_landmark].filter(Boolean).join(" · ") || "-" },
+      { label: "Courier / waybill", value: [hitOrder.carrier,hitOrder.tracking_ref].filter(Boolean).join(" · ") || "-" },
+      { label: "Member note", value: hitOrder.note || "-" },
+    ];
+  }
+
+  function orderSlipTable(hitOrder: PharmacyOrderHit) {
+    return {
+      head: ["Item", "SKU", "Qty", "Unit price", "Line total"],
+      body: hitOrder.items.map((item) => [
+        item.name,
+        item.sku || "-",
+        String(item.quantity),
+        money(Number(item.unit_price)),
+        money(Number(item.line_total)),
+      ]),
+    };
+  }
+
   async function lookupCard(e: FormEvent) {
     e.preventDefault();
     try {
@@ -752,7 +1097,7 @@ function ReceptionPane() {
       <div>
         <h1 className="text-3xl">Reception</h1>
         <p className="mt-2 text-sm text-muted">
-          Check the Care Quota code, then print two papers: one for the balance, one for the usage of that code. Appointment cards use a separate code and a separate slip.
+          Check Care Quota codes, appointment cards and pharmacy order numbers. Order numbers can be typed, scanned from the member’s QR code or read by a handheld scanner.
         </p>
       </div>
       <form className="flex gap-2" onSubmit={lookup}>
@@ -809,6 +1154,95 @@ function ReceptionPane() {
           </form>
         </div>
       ) : null}
+
+      <div className="grid gap-3 border-b border-border pb-6">
+        <div>
+          <h2 className="text-xl">Pharmacy order</h2>
+          <p className="mt-1 text-sm text-muted">Enter the SHO order number or scan the QR code shown in the member’s order details.</p>
+        </div>
+        <form
+          className="flex flex-wrap gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void lookupOrder(orderNumber);
+          }}
+        >
+          <input
+            value={orderNumber}
+            onChange={(event) => setOrderNumber(event.target.value.toUpperCase())}
+            placeholder="SHO-YYMMDD-XXXXXXXX"
+            autoComplete="off"
+            className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 font-mono text-sm"
+          />
+          <button type="submit" disabled={orderBusy} className="btn-press rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg disabled:opacity-50">
+            {orderBusy ? "Checking" : "Find order"}
+          </button>
+          <button
+            type="button"
+            className="rounded-full border border-border px-4 py-2 text-sm font-semibold"
+            onClick={() => {
+              setScannerError(null);
+              setScannerOpen((open) => !open);
+            }}
+          >
+            {scannerOpen ? "Close scanner" : "Scan QR"}
+          </button>
+        </form>
+        {scannerOpen ? (
+          <div className="grid gap-2">
+            <video ref={orderVideoRef} muted playsInline className="max-h-64 w-full rounded-xl bg-black object-cover" />
+            <p className="text-xs text-muted">Hold the order QR code steady inside the camera view.</p>
+          </div>
+        ) : null}
+        {scannerError ? <p className="text-xs text-muted">{scannerError}</p> : null}
+
+        {orderHit ? (
+          <div className="grid gap-3 rounded-xl border border-border p-4 text-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="font-mono text-sm font-semibold">{orderHit.order_number}</p>
+                <p className="mt-1 font-semibold">{orderHit.member}</p>
+                <p className="text-xs text-muted">{orderHit.email} {orderHit.phone ? `· ${orderHit.phone}` : ""}</p>
+              </div>
+              <StatusChip label={orderHit.member_status} tone={statusTone(orderHit.member_status)} />
+            </div>
+
+            <div className="grid gap-2">
+              {orderHit.items.map((item,index) => (
+                <div key={item.sku || `${item.name}-${index}`} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-border pb-2 last:border-0">
+                  <div>
+                    <p className="font-medium">{item.name} × {item.quantity}</p>
+                    <p className="text-xs text-muted">{item.sku || "No SKU"} · {money(Number(item.unit_price))} each</p>
+                  </div>
+                  <p className="font-semibold tabular-nums">{money(Number(item.line_total))}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid gap-1 border-t border-border pt-3">
+              <p className="font-semibold">Total · {money(Number(orderHit.amount))}</p>
+              <p className="text-muted">{orderHit.fulfill === "pickup" ? "Pickup at the dispensary" : "Delivery"}</p>
+              {orderHit.ship_phone ? <p className="text-muted">Courier phone: {orderHit.ship_phone}</p> : null}
+              {orderHit.ship_address ? <p className="text-muted">{orderHit.ship_address}</p> : null}
+              {orderHit.ship_landmark ? <p className="text-muted">{orderHit.ship_landmark}</p> : null}
+              {orderHit.ship_state ? <p className="text-muted">{orderHit.ship_state}</p> : null}
+              {orderHit.carrier ? <p className="text-muted">Courier: {orderHit.carrier}</p> : null}
+              {orderHit.tracking_ref ? <p className="text-muted">Waybill: {orderHit.tracking_ref}</p> : null}
+              {orderHit.note ? <p className="text-muted">Note: {orderHit.note}</p> : null}
+              <p className="text-xs text-muted">Placed {when(orderHit.created_at)} · {orderHit.tier} member</p>
+            </div>
+
+            <div className="flex flex-wrap gap-x-4 gap-y-2 border-t border-border pt-3">
+              <button type="button" className="text-sm font-semibold text-primary" onClick={() => printSlip(`Pharmacy order ${orderHit.order_number}`, orderSlipRows(orderHit), orderSlipTable(orderHit))}>
+                Print order
+              </button>
+              <button type="button" className="text-sm font-semibold text-primary" onClick={() => void downloadSlip(`pharmacy-order-${orderHit.order_number}.pdf`, `Pharmacy order ${orderHit.order_number}`, orderSlipRows(orderHit), orderSlipTable(orderHit))}>
+                Download order
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
 
       <div className="grid gap-3">
         <h2 className="text-xl">Appointment card</h2>

@@ -1,6 +1,8 @@
 "use client";
 
-import { ShoppingBag, X } from "lucide-react";
+import { ChevronDown, ShoppingBag, X } from "lucide-react";
+import Image from "next/image";
+import QRCode from "qrcode";
 import { useEffect, useMemo, useState } from "react";
 import { ActionButton } from "@/components/action-button";
 import { useLoading } from "@/components/loading-provider";
@@ -11,15 +13,31 @@ import { formatNaira, nairaFromHealth, formatHealth } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 
 type BagLine = { key: number; item: CatalogItem };
+type OrderItem = {
+  id: number;
+  sku: string | null;
+  name: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+};
+
 type Order = {
   id: number;
+  order_number: string;
   title: string;
+  item_count: number;
+  items: OrderItem[];
   amount: number;
-  fulfill: string | null;
+  fulfill: string;
   status: string;
   carrier: string | null;
   tracking: string | null;
   address: string | null;
+  phone: string | null;
+  state: string | null;
+  landmark: string | null;
+  note: string | null;
   at: string;
 };
 
@@ -86,35 +104,34 @@ export default function PharmacyPage() {
       toast("Delivery needs a street address.");
       return;
     }
+
     setBusy(true);
-    start("Paying the bag");
-    let remaining = [...bag];
-    for (const line of bag) {
-      const { error } = await supabase.rpc("sh_place_order", {
-        p_name: line.item.name,
-        p_sku: line.item.sku,
-        p_amount: line.item.health,
-        p_method: method,
-        p_phone: phone,
-        p_state: stateName,
-        p_address: address,
-        p_landmark: landmark,
-        p_note: "",
-      });
-      if (error) {
-        stop();
-        setBusy(false);
-        setBag(remaining);
-        toast(`${line.item.name} was not paid: ${error.message}`);
-        return;
-      }
-      remaining = remaining.filter((l) => l.key !== line.key);
-    }
+    start("Placing your order");
+    const { data, error } = await supabase.rpc("sh_checkout_order", {
+      p_items: bag.map((line) => ({ sku: line.item.sku, quantity: 1 })),
+      p_method: method,
+      p_phone: phone,
+      p_state: stateName,
+      p_address: address,
+      p_landmark: landmark,
+      p_note: "",
+    });
     stop();
     setBusy(false);
+
+    if (error) {
+      toast(error.message);
+      return;
+    }
+
+    const order = data as { order_number?: string; item_count?: number; total_health?: number };
     setBag([]);
-    toast(method === "delivery" ? "Paid. The pharmacy will dispatch it." : "Paid. We will tell you when pickup is ready.");
-    const { data: board } = await supabase.rpc("sh_my_board");
+    toast(`Order ${order.order_number || "placed"} received · ${order.item_count ?? bag.length} item(s)`);
+    const { data: board, error: boardError } = await supabase.rpc("sh_my_board");
+    if (boardError) {
+      toast("Your order was placed. Refresh the page to see its tracking details.");
+      return;
+    }
     const list = board && typeof board === "object" && "orders" in board
       ? (board as { orders: Order[] }).orders
       : [];
@@ -247,29 +264,135 @@ export default function PharmacyPage() {
         </aside>
       </div>
 
-      <section className="grid gap-2">
-        <h2 className="text-lg">Your orders</h2>
+      <section className="grid gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-xl">Your orders</h2>
+            <p className="mt-1 text-sm text-muted">Each checkout has its own order number. Open an order to view its items and delivery details.</p>
+          </div>
+          <span className="text-xs text-muted">{orders.length} {orders.length === 1 ? "order" : "orders"}</span>
+        </div>
+
         {orders.length === 0 ? (
-          <p className="text-sm text-muted">Nothing on the way yet. Paid orders show their step here.</p>
+          <p className="border border-border px-4 py-8 text-sm text-muted">No orders yet. Orders you pay for will appear here.</p>
         ) : (
-          <ul>
-            {orders.map((order) => (
-              <li key={order.id} className="border-b border-border py-3 text-sm">
-                <p className="font-semibold">{order.title}</p>
-                <p className="mt-1 text-muted">
-                  {order.status === "delivered" && order.fulfill !== "delivery"
-                    ? "Collected at the dispensary"
-                    : STEP[order.status] || order.status}
-                  {order.fulfill === "delivery" ? " · delivery" : " · pickup"}
-                  {order.carrier ? ` · ${order.carrier}` : ""}
-                  {order.tracking ? ` · waybill ${order.tracking}` : ""}
-                </p>
-                {order.address ? <p className="text-muted">{order.address}</p> : null}
-              </li>
-            ))}
+          <ul className="grid gap-3">
+            {orders.map((order) => {
+              const contents = order.items.reduce<Record<string, OrderItem>>((acc, item) => {
+                const key = item.sku || item.name;
+                const currentLine = acc[key];
+                acc[key] = currentLine
+                  ? { ...currentLine, quantity: currentLine.quantity + Number(item.quantity), line_total: Number(currentLine.line_total) + Number(item.line_total) }
+                  : { ...item, quantity: Number(item.quantity), line_total: Number(item.line_total) };
+                return acc;
+              }, {});
+              const preview = Object.values(contents);
+              const previewText = preview.slice(0, 2).map((item) =>
+                item.quantity > 1 ? `${item.name} × ${item.quantity}` : item.name
+              ).join(", ");
+              const more = preview.length > 2 ? ` + ${preview.length - 2} more` : "";
+
+              return (
+                <li key={order.id}>
+                  <details className="group rounded-xl border border-border bg-card">
+                    <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 p-4 [&::-webkit-details-marker]:hidden">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-semibold">{order.order_number}</span>
+                          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                            {STEP[order.status] || order.status}
+                          </span>
+                        </div>
+                        <p className="mt-1 truncate text-sm font-medium">{previewText || order.title}{more}</p>
+                        <p className="mt-1 text-xs text-muted">
+                          {order.item_count} {order.item_count === 1 ? "item" : "items"} · {new Date(order.at).toLocaleDateString("en-NG")}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <p className="font-semibold tabular-nums">{formatHealth(Number(order.amount))}</p>
+                          <p className="text-xs text-muted">{order.fulfill === "delivery" ? "Delivery" : "Pickup"}</p>
+                        </div>
+                        <ChevronDown className="size-4 shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden />
+                      </div>
+                    </summary>
+
+                    <div className="grid gap-4 border-t border-border p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="text-xs uppercase tracking-wide text-muted">Order contents</p>
+                          <p className="mt-1 text-sm font-semibold">{order.item_count} units · {formatHealth(Number(order.amount))}</p>
+                        </div>
+                        <OrderQr orderNumber={order.order_number} />
+                      </div>
+
+                      <div className="grid gap-2">
+                        {preview.map((item) => (
+                          <div key={item.sku || item.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-b border-border pb-2 text-sm last:border-0">
+                            <div>
+                              <p className="font-medium">{item.name}</p>
+                              <p className="text-xs text-muted">Qty {item.quantity} · {formatHealth(Number(item.unit_price))} each</p>
+                            </div>
+                            <p className="font-semibold tabular-nums">{formatHealth(Number(item.line_total))}</p>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="grid gap-1 text-sm">
+                        <p className="font-semibold">{order.fulfill === "delivery" ? "Delivery details" : "Pickup at Eastern Ryse"}</p>
+                        {order.fulfill === "delivery" ? (
+                          <>
+                            {order.phone ? <p className="text-muted">{order.phone}</p> : null}
+                            {[order.address, order.landmark, order.state].filter(Boolean).map((part) => (
+                              <p key={part} className="text-muted">{part}</p>
+                            ))}
+                          </>
+                        ) : (
+                          <p className="text-muted">We’ll notify you when the pharmacy marks your order ready.</p>
+                        )}
+                        {order.carrier ? <p className="text-muted">Courier: {order.carrier}</p> : null}
+                        {order.tracking ? <p className="text-muted">Waybill: {order.tracking}</p> : null}
+                        {order.note ? <p className="text-muted">Note: {order.note}</p> : null}
+                      </div>
+                    </div>
+                  </details>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
     </main>
   );
+}
+
+
+function OrderQr({ orderNumber }: { orderNumber: string }) {
+  const [image, setImage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    QRCode.toDataURL(orderNumber, {
+      width: 144,
+      margin: 1,
+      errorCorrectionLevel: "M",
+    }).then((value) => {
+      if (active) setImage(value);
+    }).catch(() => {
+      if (active) setImage(null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [orderNumber]);
+
+  return image ? (
+    <div className="flex items-center gap-2 rounded-lg border border-border p-2">
+      <Image src={image} width={64} height={64} unoptimized alt={`QR code for ${orderNumber}`} />
+      <div>
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">Scan at reception</p>
+        <p className="mt-1 font-mono text-xs">{orderNumber}</p>
+      </div>
+    </div>
+  ) : null;
 }

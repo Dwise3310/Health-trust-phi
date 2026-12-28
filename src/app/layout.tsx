@@ -31,6 +31,12 @@ export const metadata: Metadata = {
     process.env.NEXT_PUBLIC_SITE_URL || "https://health-trust-phi.vercel.app",
   ),
   icons: { icon: "/favicon.svg" },
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Sure Health",
+  },
 };
 
 const themeBoot = `try{var t=localStorage.getItem('ht-theme');if(t==='dark'){document.documentElement.classList.add('dark');document.documentElement.style.colorScheme='dark'}else{document.documentElement.classList.remove('dark');document.documentElement.style.colorScheme='light'}}catch(e){}`;

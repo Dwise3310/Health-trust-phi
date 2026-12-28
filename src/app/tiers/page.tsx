@@ -16,7 +16,7 @@ export default function TiersPage() {
           Sure Health Base, Plus, and Prime
         </h1>
         <p className="mt-4 max-w-2xl text-lg text-muted">
-          Choose the level of cover and reception priority that suits you. Higher tiers add benefits and last longer. Your Care Quota resets to 100% when you purchase or upgrade; it does not reset on a calendar schedule.
+          Choose the level of cover and reception priority that suits you. Every successful purchase or upgrade starts a fresh 100% Care Quota. There are no automatic calendar resets, and family codes already issued keep their own remaining balances.
         </p>
 
         <div className="mt-10 grid gap-4 lg:grid-cols-3">

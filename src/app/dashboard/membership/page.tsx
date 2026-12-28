@@ -92,14 +92,9 @@ export default function MembershipPage() {
         {formatNaira(nairaFromHealth(balance))}). You can upgrade while your plan is active; downgrades are available after it expires.
       </PageHeader>
 
-      {sub && live ? (
-        <section className="grid gap-1 border border-border p-4">
-          <p className="font-semibold">{TIERS[sub.tier].name} is active</p>
-          <p className="text-sm text-muted">
-            A successful purchase or upgrade starts your Care Quota at 100%. Existing family codes keep their own remaining balances.
-          </p>
-        </section>
-      ) : null}
+      <p className="max-w-3xl text-sm leading-relaxed text-muted">
+        Every successful plan purchase or upgrade starts a fresh 100% Care Quota. There are no scheduled calendar resets, and family codes already issued keep their own remaining balances.
+      </p>
 
       <div className="split" style={{ "--cols": 3 } as React.CSSProperties}>
         {ORDER.map((id) => {
@@ -134,14 +129,7 @@ export default function MembershipPage() {
                   <dt className="text-xs text-muted">Queue rank</dt>
                   <dd className="font-semibold">{tier.queue === 1 ? "First" : tier.queue === 2 ? "Second" : "Third"}</dd>
                 </div>
-                <div>
-                  <dt className="text-xs text-muted">Care Quota</dt>
-                  <dd className="font-semibold">Starts at 100%</dd>
-                </div>
               </dl>
-              <p className="text-xs leading-relaxed text-muted">
-                Your Care Quota resets to 100% when you purchase or upgrade. Family codes already issued keep their own remaining balances.
-              </p>
               {tier.inherits ? (
                 <p className="text-sm font-semibold">{tier.inherits}</p>
               ) : null}
@@ -202,7 +190,7 @@ export default function MembershipPage() {
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted">
               {TIERS[pick].priceHealth} Health (about {formatNaira(nairaFromHealth(TIERS[pick].priceHealth))})
-              will be deducted from your wallet. Your new plan starts with 100% Care Quota. Any family codes you have already issued keep their own remaining balances.
+              will be deducted from your wallet and your new membership term will begin.
             </p>
             <div className="mt-6 grid gap-2">
               <ActionButton variant="primary" onClick={() => pay(pick)} disabled={busy}>

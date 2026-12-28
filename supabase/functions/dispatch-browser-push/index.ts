@@ -138,15 +138,12 @@ Deno.serve(async (request: Request) => {
     }
 
     if (eventSettings.in_app_enabled) {
-      const { error: noticeError } = await supabase.from("notifications").upsert({
+      const { error: noticeError } = await supabase.from("notifications").insert({
         user_id: rawRow.user_id,
         event_key: rawRow.event_key,
         related_id: rawRow.related_id,
         title: rawRow.title,
         body: rawRow.body,
-      }, {
-        onConflict: "user_id,event_key,related_id",
-        ignoreDuplicates: true,
       });
       if (noticeError && noticeError.code !== "23505") {
         // Browser delivery is independent from the in-app inbox.
