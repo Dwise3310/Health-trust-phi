@@ -297,7 +297,7 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
             <QueuePane kind={section} />
           ) : null}
           {section === "pharmacy" ? <PharmacyOrdersPane /> : null}
-          {section === "reception" ? <ReceptionPane /> : null>
+          {section === "reception" ? <ReceptionPane /> : null}
           {section === "patients" ? <PatientsPane /> : null}
           {section === "roles" ? <RolesPane superAdmin={Boolean(status.super)} /> : null}
           {section === "notifications" ? <NotificationsPane /> : null}
