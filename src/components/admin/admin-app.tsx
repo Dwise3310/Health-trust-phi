@@ -27,7 +27,6 @@ export function AdminApp() {
   const [phase, setPhase] = useState<Phase>("boot");
   const [status, setStatus] = useState<AdminStatus | null>(null);
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [accessCode, setAccessCode] = useState("");
   const [existingPassword, setExistingPassword] = useState("");
   const [useExistingAccount, setUseExistingAccount] = useState(false);
@@ -82,7 +81,7 @@ export function AdminApp() {
       }
       try {
         const next = await rpc<AdminStatus>("sh_admin_status");
-        if (!next.allowed) { setPhase("login"); return; }
+        if (!next.allowed) { await supabase.auth.signOut(); setPhase("login"); return; }
         await applyStatus(next);
       } catch (err) {
         toast(err instanceof Error ? err.message : "Could not open the desk");
@@ -171,7 +170,6 @@ export function AdminApp() {
       await rpc("sh_admin_finish_password_change");
       setNewPassword("");
       setConfirmPassword("");
-      setPassword("");
       const next = await rpc<AdminStatus>("sh_admin_status");
       await applyStatus(next);
       toast("Password updated. Verify your authenticator to continue.");
