@@ -10,7 +10,7 @@ import {
   type PharmacyReceipt,
 } from "@/lib/order-receipts";
 
-export function PharmacyOrderReceiptActions({ order }: { order: PharmacyReceipt }) {
+export function PharmacyOrderReceiptActions({ order, onPrint, onDownload }: { order: PharmacyReceipt; onPrint?: () => Promise<void> | void; onDownload?: () => Promise<void> | void }) {
   const { toast } = useToast();
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState(false);
@@ -39,16 +39,20 @@ export function PharmacyOrderReceiptActions({ order }: { order: PharmacyReceipt 
     };
   }, [order.orderNumber]);
 
-  function printReceipt() {
-    const opened = printPharmacyReceipt(order, qrDataUrl);
-    if (!opened) {
-      toast("The receipt window was blocked. Allow pop-ups for Sure Health, then try again.");
+  async function printReceipt() {
+    try {
+      await onPrint?.();
+      const opened = printPharmacyReceipt(order, qrDataUrl);
+      if (!opened) toast("The receipt window was blocked. Allow pop-ups for Sure Health, then try again.");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "The print action could not be recorded.");
     }
   }
 
   async function downloadReceipt() {
     setDownloading(true);
     try {
+      await onDownload?.();
       await downloadPharmacyReceipt(
         order,
         `pharmacy-receipt-${order.orderNumber}.pdf`,
