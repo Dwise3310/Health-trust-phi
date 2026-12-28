@@ -33,7 +33,6 @@ type Sub = {
   expires_at: string;
   quota_percent: number;
   quota_remaining: number;
-  next_refresh_at: string | null;
 };
 type Currency = "health" | "ngn" | "usd" | "eur";
 type Tab = "overview" | "codes" | "activity";
@@ -91,7 +90,7 @@ export default function WalletPage() {
       }
       const { data: row } = await supabase
         .from("subscriptions")
-        .select("tier, started_at, expires_at, quota_percent, quota_remaining, next_refresh_at")
+        .select("tier, started_at, expires_at, quota_percent, quota_remaining")
         .eq("user_id", userId)
         .eq("active", true)
         .maybeSingle();
@@ -237,9 +236,6 @@ export default function WalletPage() {
             {plan && sub ? (
               <>
                 <p className="text-xl font-semibold">{plan.name}</p>
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-xl font-semibold">{plan.name}</p>
-                </div>
                 <div>
                   <div className="flex items-baseline justify-between text-sm">
                     <span>Care Quota left</span>
@@ -248,9 +244,9 @@ export default function WalletPage() {
                   <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-border" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining} aria-label="Care Quota remaining">
                     <div className="h-full rounded-full bg-primary" style={{ width: `${remaining}%` }} />
                   </div>
-                  <div className="mt-2 flex items-start justify-between gap-4 text-xs text-muted">
-                    <p className="min-w-0">Care Quota refreshes on: {new Date(sub.next_refresh_at || sub.expires_at).toLocaleDateString("en-NG")}</p>
-                    <p className="min-w-0 text-right">{plan.short} expires on: {new Date(sub.expires_at).toLocaleDateString("en-NG")}</p>
+                  <div className="mt-2 flex items-start justify-between gap-3 text-[11px] leading-relaxed text-muted">
+                    <span>Care Quota last reset: {new Date(sub.started_at).toLocaleDateString("en-NG")}</span>
+                    <span className="text-right">{plan.short} expires on: {new Date(sub.expires_at).toLocaleDateString("en-NG")}</span>
                   </div>
                 </div>
                 {sub.tier !== "prime" ? (
@@ -270,15 +266,12 @@ export default function WalletPage() {
           </section>
 
           <section className="grid content-start gap-3">
-            <div className="grid gap-1">
-              <h2 className="text-lg">Funding account</h2>
-              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">Your personal Sure Health account</p>
-            </div>
+            <h2 className="text-lg">Funding account</h2>
             <p className="font-mono text-lg tracking-wide break-all">
               {account || "Preparing your account number"}
             </p>
             <p className="text-sm text-muted">
-              This account is assigned to you. Use the number above when making a transfer from your Nigerian bank.
+              Your personal Sure Health funding account. Transfer from any Nigerian bank directly to this account number.
             </p>
             {TEST_FAUCET ? (
               <div className="mt-2 grid gap-2">

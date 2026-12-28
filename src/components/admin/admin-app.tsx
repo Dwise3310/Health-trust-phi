@@ -12,7 +12,7 @@ import type { AdminStatus } from "@/lib/admin";
 import { HOSPITAL } from "@/lib/constants";
 import { createClient } from "@/lib/supabase/client";
 
-type Phase = "boot" | "login" | "enroll" | "code" | "desk" | "blocked";
+type Phase = "boot" | "login" | "password" | "enroll" | "code" | "desk" | "blocked";
 
 async function rpc<T>(name: string, args?: Record<string, unknown>) {
   const supabase = createClient();
@@ -28,6 +28,8 @@ export function AdminApp() {
   const [status, setStatus] = useState<AdminStatus | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [code, setCode] = useState("");
   const [secret, setSecret] = useState("");
   const [qr, setQr] = useState("");
@@ -37,6 +39,10 @@ export function AdminApp() {
     setStatus(next);
     if (!next.allowed) {
       setPhase("blocked");
+      return;
+    }
+    if (next.must_change_password) {
+      setPhase("password");
       return;
     }
     if (!next.totp_enabled) {
@@ -104,6 +110,40 @@ export function AdminApp() {
       await applyStatus(next);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not open the desk");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finishTemporaryPassword(e: FormEvent) {
+    e.preventDefault();
+    if (newPassword.length < 10) {
+      toast("Choose a password with at least 10 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast("The passwords do not match.");
+      return;
+    }
+    const supabase = createClient();
+    if (!supabase) {
+      toast("Supabase is not connected on this deploy.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw new Error(error.message);
+      await rpc("sh_admin_finish_password_change");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPassword("");
+      const next = await rpc<AdminStatus>("sh_admin_status");
+      await applyStatus(next);
+      toast("Password updated. Verify your authenticator to continue.");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not update the temporary password.");
     } finally {
       setBusy(false);
     }
@@ -200,6 +240,41 @@ export function AdminApp() {
               {busy ? "Checking" : "Continue"}
             </button>
           </form>
+        </main>
+      ) : null}
+
+      {phase === "password" ? (
+        <main className="mx-auto grid max-w-md gap-4 px-4 py-12">
+          <h1 className="text-3xl">Create your own password</h1>
+          <p className="text-sm text-muted">
+            This account was issued a temporary access code. Replace it with a private password before opening the staff desk.
+          </p>
+          <form className="grid gap-3" onSubmit={(event) => void finishTemporaryPassword(event)}>
+            <PasswordField
+              id="staff-new-password"
+              label="New password"
+              value={newPassword}
+              onChange={setNewPassword}
+              autoComplete="new-password"
+            />
+            <PasswordField
+              id="staff-confirm-password"
+              label="Confirm new password"
+              value={confirmPassword}
+              onChange={setConfirmPassword}
+              autoComplete="new-password"
+            />
+            <button
+              type="submit"
+              disabled={busy || newPassword.length < 10 || newPassword !== confirmPassword}
+              className="btn-press rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-fg disabled:opacity-50"
+            >
+              {busy ? "Updating" : "Save password"}
+            </button>
+          </form>
+          <button type="button" className="text-sm text-muted" onClick={() => void signOut()}>
+            Sign out
+          </button>
         </main>
       ) : null}
 

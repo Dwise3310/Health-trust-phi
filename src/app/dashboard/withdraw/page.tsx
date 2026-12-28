@@ -2,11 +2,11 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ActionButton } from "@/components/action-button";
+import { WithdrawalIdQr } from "@/components/withdrawal-id-qr";
 import { NavLink } from "@/components/nav-link";
 import { PageHeader, StatusChip } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import { HEALTH_TO_NAIRA } from "@/lib/constants";
-import { ScannableRecordId } from "@/components/scannable-record-id";
 import { formatHealth, formatNaira, nairaFromHealth } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 
@@ -24,16 +24,7 @@ function mask(account: string) {
   return digits.length > 4 ? `•••• ${digits.slice(-4)}` : digits;
 }
 
-type Withdrawal = {
-  id: number;
-  public_reference: string | null;
-  amount: number;
-  status: string;
-  detail: string | null;
-  at: string;
-  handled_at?: string | null;
-  account_number?: string | null;
-};
+type Withdrawal = { id: number; withdrawal_id: string; amount: number; status: string; detail: string | null; at: string; handled_at: string | null };
 
 const WITHDRAW_LABEL: Record<string, string> = {
   open: "Processing",
@@ -78,11 +69,12 @@ export default function WithdrawPage() {
           Boolean(wallet.bank_name && wallet.bank_account && wallet.bank_account_name),
         );
       }
-      const { data: board } = await supabase.rpc("sh_my_board");
-      const list = board && typeof board === "object" && "withdrawals" in board
-        ? (board as { withdrawals: Withdrawal[] }).withdrawals
-        : [];
-      setHistory(Array.isArray(list) ? list : []);
+      const { data: list, error: historyError } = await supabase.rpc("sh_my_withdrawal_history");
+      if (historyError) {
+        toast(historyError.message);
+        return;
+      }
+      setHistory(Array.isArray(list) ? (list as Withdrawal[]) : []);
     },
     [toast],
   );
@@ -382,17 +374,14 @@ export default function WithdrawPage() {
         ) : (
           <ul>
             {history.map((item) => (
-              <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-3 text-sm">
-                <div>
+              <li key={item.id} className="grid gap-3 border-b border-border py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                <div className="grid gap-1">
                   <p className="font-semibold tabular-nums">{formatHealth(Number(item.amount))}</p>
-                  {item.public_reference ? (
-                    <div className="mt-2">
-                      <ScannableRecordId value={item.public_reference} label="Withdrawal ID" />
-                    </div>
-                  ) : null}
-                  <p className="mt-1 text-xs text-muted">{new Date(item.at).toLocaleString("en-NG")}</p>
+                  <p className="text-xs text-muted">{new Date(item.at).toLocaleString("en-NG")}</p>
+                  <StatusChip label={WITHDRAW_LABEL[item.status] || item.status} tone={item.status === "done" ? "ok" : item.status === "rejected" ? "danger" : "warn"} />
+                  <WithdrawalIdQr value={item.withdrawal_id} />
                 </div>
-                <StatusChip label={WITHDRAW_LABEL[item.status] || item.status} tone={item.status === "done" ? "ok" : item.status === "rejected" ? "danger" : "warn"} />
+                <p className="text-xs text-muted sm:text-right">{item.status === "done" ? "Paid" : item.status === "rejected" ? "Returned to wallet" : "Awaiting desk action"}</p>
               </li>
             ))}
           </ul>

@@ -1,6 +1,6 @@
 export const ADMIN_NAV = [
   { id: "analytics", label: "Analytics", perm: "analytics.view" },
-  { id: "withdraw", label: "Withdrawals", perm: "withdrawals.manage" },
+  { id: "withdraw", label: "Withdrawals / Deposits", perm: "withdrawals.manage" },
   { id: "visit", label: "Visits", perm: "visits.manage" },
   { id: "pharmacy", label: "Pharmacy", perm: "pharmacy.manage" },
   { id: "card", label: "Cards", perm: "cards.manage" },
@@ -41,6 +41,7 @@ export type AdminStatus = {
   permissions?: string[];
   totp_enabled?: boolean;
   verified?: boolean;
+  must_change_password?: boolean;
 };
 
 export function canSee(status: AdminStatus, perm: string) {

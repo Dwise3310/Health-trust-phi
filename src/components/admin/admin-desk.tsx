@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ScannableRecordId } from "@/components/scannable-record-id";
+import QRCode from "qrcode";
 import { HeartbeatLoader } from "@/components/heartbeat-loader";
 import { StatusChip, statusTone } from "@/components/ui";
 import { useToast } from "@/components/toast";
@@ -12,6 +12,11 @@ import { createClient } from "@/lib/supabase/client";
 import { downloadSlip, printSlip, type SlipRow } from "@/lib/slips";
 import { PharmacyOrderReceiptActions } from "@/components/pharmacy-order-receipt-actions";
 import { loadZXingBrowser } from "@/lib/zxing-browser";
+import {
+  downloadFinancialRecord,
+  printFinancialRecord,
+  type FinancialRecord,
+} from "@/lib/financial-record-receipts";
 
 type QueueRow = {
   id: number;
@@ -35,9 +40,7 @@ type QueueRow = {
   ship_state?: string | null;
   ship_address?: string | null;
   ship_landmark?: string | null;
-  public_reference?: string | null;
-  account_number?: string | null;
-  appointment_id?: number;
+  visit_id?: string | null;
 };
 
 type Analytics = {
@@ -116,10 +119,36 @@ type PatientFolder = {
   tx: { amount: number; kind: string; note: string | null; at: string }[];
 };
 
-type RoleRow = { id: number; name: string; permissions: string[] };
-type StaffRow = { user_id: string; email: string; name: string; role_id: number; role_name: string; active: boolean; totp_enabled?: boolean };
+type RoleRow = { id: number; name: string; permissions: string[]; system?: boolean };
+type StaffRow = {
+  user_id: string;
+  email: string;
+  name: string;
+  role_id: number;
+  role_name: string;
+  active: boolean;
+  totp_enabled?: boolean;
+  must_change_password?: boolean;
+};
 type InviteRow = { id: number; email: string; role_name: string; accepted: boolean; created_at: string };
 type RolesPayload = { roles: RoleRow[]; staff: StaffRow[]; invites: InviteRow[] };
+type VisitSearchRow = {
+  internal_id: number;
+  visit_id: string;
+  user_id: string;
+  member: string;
+  email: string;
+  phone: string;
+  account_id: string;
+  visit_type: string;
+  duration_min: number;
+  scheduled_at: string;
+  health_cost: number;
+  status: string;
+  notes: string | null;
+  created_at: string;
+  desk_request_id: number | null;
+};
 type CodeUse = { percent: number; note: string | null; staff: string | null; at: string };
 type CardHit = {
   code: string;
@@ -131,52 +160,6 @@ type CardHit = {
   email: string;
   phone: string;
   tier: string;
-};
-type AdminVisitHit = {
-  appointment_id: number;
-  desk_id: number | null;
-  public_reference: string;
-  user_id: string;
-  member: string;
-  email: string;
-  phone: string;
-  account_number: string;
-  tier: string;
-  kind: string;
-  duration_min: number;
-  scheduled_at: string;
-  health_cost: number;
-  status: string;
-  notes: string;
-  detail: string;
-  created_at: string;
-  handled_at: string | null;
-};
-
-type MoneyRecord = {
-  record_type: "withdrawal" | "deposit" | string;
-  desk_id: number | null;
-  public_reference: string;
-  wallet_tx_id: number | null;
-  user_id: string;
-  member: string;
-  email: string;
-  phone: string;
-  account_number: string;
-  amount: number;
-  display_status: string;
-  raw_status: string;
-  created_at: string;
-  handled_at: string | null;
-  handled_by: string;
-  detail: string;
-  bank_name: string;
-  bank_account: string;
-  bank_account_name: string;
-  note: string;
-  refund_at: string | null;
-  refund_amount: number | null;
-  source: string;
 };
 type ChartNote = { id: number; kind: string; body: string; author: string | null; at: string };
 type StaffAction = { action: string; details: string; at: string };
@@ -307,26 +290,27 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
     [status],
   );
   const [section, setSection] = useState<AdminSection>(nav[0]?.id || "analytics");
-  const [queueCounts, setQueueCounts] = useState<Record<string, number>>({});
+  const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
 
-  const refreshQueueCounts = useCallback(async () => {
+  const loadPendingCounts = useCallback(async () => {
     try {
-      const result = await rpc<Record<string, number>>("sh_admin_queue_counts");
-      setQueueCounts(result || {});
+      const counts = await rpc<Record<string, number>>("sh_admin_pending_counts");
+      setPendingCounts(counts || {});
     } catch {
-      setQueueCounts({});
+      setPendingCounts({});
     }
   }, []);
 
   useEffect(() => {
-    if (!nav.some((item) => item.id === section) && nav[0]) setSection(nav[0].id);
-  }, [nav, section]);
+    if (!status.verified) return;
+    void loadPendingCounts();
+    const timer = window.setInterval(() => void loadPendingCounts(), 45_000);
+    return () => window.clearInterval(timer);
+  }, [loadPendingCounts, status.verified]);
 
   useEffect(() => {
-    void refreshQueueCounts();
-    const timer = window.setInterval(() => void refreshQueueCounts(), 30_000);
-    return () => window.clearInterval(timer);
-  }, [refreshQueueCounts]);
+    if (!nav.some((item) => item.id === section) && nav[0]) setSection(nav[0].id);
+  }, [nav, section]);
 
   return (
     <div className="mx-auto grid max-w-6xl gap-6 px-4 py-6 lg:grid-cols-[200px_minmax(0,1fr)]">
@@ -342,13 +326,10 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
                 on ? "border-primary font-semibold text-fg" : "border-transparent text-muted"
               }`}
             >
-              <span>{item.id === "withdraw" ? "Withdrawals / Deposits" : item.label}</span>
-              {(queueCounts[item.id] || 0) > 0 ? (
-                <span
-                  className="ml-2 inline-flex min-w-5 items-center justify-center rounded-full border border-border bg-card px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted"
-                  aria-label={`${queueCounts[item.id]} items need attention`}
-                >
-                  {queueCounts[item.id] > 99 ? "99+" : queueCounts[item.id]}
+              <span>{item.label}</span>
+              {(pendingCounts[item.id] || 0) > 0 ? (
+                <span className="ml-2 inline-flex min-w-5 items-center justify-center rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
+                  {pendingCounts[item.id] > 99 ? "99+" : pendingCounts[item.id]}
                 </span>
               ) : null}
             </button>
@@ -371,10 +352,9 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
 
         <div key={section} className="tab-in">
           {section === "analytics" ? <AnalyticsPane /> : null}
-          {section === "withdraw" ? <MoneyPane onChanged={refreshQueueCounts} /> : null}
-          {section === "visit" ? <QueuePane kind={section} onChanged={refreshQueueCounts} /> : null}
-          {section === "card" || section === "enquiry" || section === "deletion" ? (
-            <QueuePane kind={section} onChanged={refreshQueueCounts} />
+          {section === "withdraw" ? <FinancePane /> : null}
+          {section === "visit" || section === "card" || section === "enquiry" || section === "deletion" ? (
+            <QueuePane kind={section} />
           ) : null}
           {section === "pharmacy" ? <PharmacyOrdersPane /> : null}
           {section === "reception" ? <ReceptionPane /> : null}
@@ -621,283 +601,280 @@ function AnalyticsPane() {
   );
 }
 
-function moneyStatusLabel(record: MoneyRecord) {
-  if (record.record_type === "deposit" && record.display_status === "test") {
-    return <span className="font-bold text-amber-600 dark:text-amber-400">TEST CREDIT</span>;
-  }
-  if (record.display_status === "successful" || record.raw_status === "done") {
-    return <span className="font-bold text-emerald-700 dark:text-emerald-400">SUCCESSFUL</span>;
-  }
-  if (record.display_status === "rejected" || record.raw_status === "rejected") {
-    return <span className="font-bold text-red-700 dark:text-red-400">REJECTED</span>;
-  }
-  return <span className="font-semibold text-muted">PROCESSING</span>;
+function recordStatusClass(status: string) {
+  if (status === "successful") return "font-bold text-ok";
+  if (status === "pending") return "font-semibold text-amber-600 dark:text-amber-400";
+  if (status === "test") return "font-semibold text-muted";
+  return "font-bold text-danger";
 }
 
-function MoneyPane({ onChanged }: { onChanged: () => void }) {
+function FinancialRecordModal({
+  record,
+  onClose,
+}: {
+  record: FinancialRecord;
+  onClose: () => void;
+}) {
   const { toast } = useToast();
-  const [rows, setRows] = useState<MoneyRecord[]>([]);
-  const [query, setQuery] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [filter, setFilter] = useState("all");
-  const [busy, setBusy] = useState(true);
-  const [selected, setSelected] = useState<MoneyRecord | null>(null);
-  const [working, setWorking] = useState(false);
+  const [qr, setQr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const recordId = record.record_id || `${record.record_type.toUpperCase()}-${record.internal_id}`;
 
-  async function load(search = query, start = from, end = to, status = filter) {
+  useEffect(() => {
+    let alive = true;
+    QRCode.toDataURL(recordId, {
+      width: 512,
+      margin: 4,
+      errorCorrectionLevel: "H",
+      color: { dark: "#000000", light: "#FFFFFF" },
+    }).then((value) => {
+      if (alive) setQr(value);
+    }).catch(() => {
+      if (alive) setQr(null);
+    });
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => {
+      alive = false;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [recordId, onClose]);
+
+  const fields: Array<[string,string]> = [
+    ["Record ID",recordId],
+    ["Record type",record.record_type === "withdrawal" ? "Withdrawal" : "Deposit"],
+    ["Status",record.status.toUpperCase()],
+    ["Member",record.member],
+    ["Email",record.email || "-"],
+    ["Phone",record.phone || "-"],
+    ["Funding account ID",record.account_id || "-"],
+    ["Amount",money(record.amount)],
+    ["Bank",record.bank_name || "-"],
+    ["Account name",record.bank_account_name || "-"],
+    ["Bank account number",record.bank_account || "-"],
+    ["Wallet transaction",record.transaction_id || "-"],
+    ["Created",when(record.created_at)],
+    ["Handled",record.handled_at ? when(record.handled_at) : "Not recorded"],
+    ["Handled by",record.handled_by || "-"],
+    ["Details",record.detail || "-"],
+    ["Admin note",record.note || "-"],
+    ["Internal reference",record.ref_id || String(record.internal_id)],
+  ];
+
+  async function download() {
+    if (!qr) return;
     setBusy(true);
     try {
-      const result = await rpc<MoneyRecord[]>("sh_admin_money_history", {
-        p_query: search.trim(),
-        p_from: start || null,
-        p_to: end || null,
-        p_status: status,
-      });
-      setRows(Array.isArray(result) ? result : []);
+      await downloadFinancialRecord(
+        record,
+        `${record.record_type}-${recordId}.pdf`,
+        qr,
+      );
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Could not load money history");
-      setRows([]);
+      toast(error instanceof Error ? error.message : "Could not create the PDF");
     } finally {
       setBusy(false);
     }
   }
 
-  useEffect(() => {
-    void load("", "", "", "all");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  return (
+    <div
+      className="fixed inset-0 z-[100] grid place-items-center bg-black/70 p-3 backdrop-blur-md sm:p-6"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-bg p-4 shadow-2xl sm:p-6"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="financial-record-title"
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-border pb-4">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Full transaction record</p>
+            <h2 id="financial-record-title" className="mt-1 text-2xl">
+              {record.record_type === "withdrawal" ? "Withdrawal" : "Deposit"}
+            </h2>
+            <p className="mt-1 break-all font-mono text-sm text-muted">{recordId}</p>
+          </div>
+          <button type="button" className="rounded-full border border-border px-3 py-1.5 text-sm" onClick={onClose}>
+            Close
+          </button>
+        </div>
 
-  useEffect(() => {
-    if (!selected) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setSelected(null);
-    }
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = previous;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [selected]);
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs text-muted">Record status</p>
+            <p className={`mt-1 text-lg ${recordStatusClass(record.status)}`}>
+              {record.status === "successful" ? "SUCCESSFUL" : record.status === "rejected" ? "REJECTED" : record.status.toUpperCase()}
+            </p>
+          </div>
+          <p className="text-2xl font-semibold tabular-nums">{formatHealth(Number(record.amount))}</p>
+        </div>
 
-  const selectedRows: SlipRow[] = selected ? [
-    { label: "Record type", value: selected.record_type === "withdrawal" ? "Withdrawal" : selected.source },
-    { label: "Reference ID", value: selected.public_reference || "-" },
-    { label: "Member", value: selected.member },
-    { label: "Email", value: selected.email || "-" },
-    { label: "Phone", value: selected.phone || "-" },
-    { label: "Member account ID", value: selected.account_number || "-" },
-    { label: "Member account UUID", value: selected.user_id },
-    { label: "Amount", value: money(Number(selected.amount)) },
-    { label: "Status", value: selected.record_type === "withdrawal" ? selected.display_status : selected.display_status === "test" ? "TEST CREDIT" : "Successful" },
-    { label: "Created", value: when(selected.created_at) },
-    { label: "Processed", value: selected.handled_at ? when(selected.handled_at) : "-" },
-    { label: "Handled by", value: selected.handled_by || "-" },
-    { label: "Bank", value: selected.bank_name || "-" },
-    { label: "Bank account name", value: selected.bank_account_name || "-" },
-    { label: "Bank account number", value: selected.bank_account || "-" },
-    { label: "Request details", value: selected.detail || "-" },
-    { label: "Ledger note", value: selected.note || "-" },
-    { label: "Refund", value: selected.refund_amount == null ? "-" : money(Number(selected.refund_amount)) },
-    { label: "Refund date", value: selected.refund_at ? when(selected.refund_at) : "-" },
-    { label: "Wallet transaction ID", value: selected.wallet_tx_id ? String(selected.wallet_tx_id) : "-" },
-  ] : [];
+        <dl className="mt-4 grid gap-0 border-y border-border sm:grid-cols-2 sm:gap-x-8">
+          {fields.map(([label,value]) => (
+            <div key={label} className="grid grid-cols-[minmax(110px,0.7fr)_minmax(0,1.3fr)] gap-3 border-b border-border py-2.5 text-sm last:border-0 sm:even:border-b">
+              <dt className="text-muted">{label}</dt>
+              <dd className="break-words font-medium tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
 
-  async function setWithdrawalStatus(status: "done" | "rejected") {
-    if (!selected?.desk_id || selected.record_type !== "withdrawal") return;
-    setWorking(true);
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            {qr ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={qr} alt={`QR code for ${recordId}`} className="size-24 rounded bg-white p-1" />
+            ) : (
+              <div className="grid size-24 place-items-center rounded border border-border text-xs text-muted">Preparing QR</div>
+            )}
+            <div>
+              <p className="text-sm font-semibold">Scannable record ID</p>
+              <p className="mt-1 max-w-[190px] break-all font-mono text-xs text-muted">{recordId}</p>
+              <button type="button" className="mt-2 text-xs font-semibold text-primary" onClick={() => {
+                void navigator.clipboard.writeText(recordId).then(() => toast("Record ID copied")).catch(() => toast(recordId));
+              }}>Copy ID</button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={!qr} className="rounded-full border border-border px-4 py-2 text-sm font-semibold disabled:opacity-50" onClick={() => {
+              if (qr && !printFinancialRecord(record,qr)) toast("Allow pop-ups to print this record.");
+            }}>Print record</button>
+            <button type="button" disabled={!qr || busy} className="rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg disabled:opacity-50" onClick={() => void download()}>
+              {busy ? "Preparing PDF" : "Download PDF"}
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function FinancePane() {
+  const { toast } = useToast();
+  const [query, setQuery] = useState("");
+  const [appliedQuery, setAppliedQuery] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [kind, setKind] = useState<"all"|"withdrawal"|"deposit">("all");
+  const [records, setRecords] = useState<FinancialRecord[]>([]);
+  const [selected, setSelected] = useState<FinancialRecord|null>(null);
+  const closeSelected = useCallback(() => setSelected(null), []);
+  const [busy, setBusy] = useState(true);
+
+  const load = useCallback(async () => {
+    setBusy(true);
     try {
-      await rpc("sh_admin_act", {
-        p_id: selected.desk_id,
-        p_status: status,
-        p_reply: "",
+      const result = await rpc<FinancialRecord[]>("sh_admin_financial_history", {
+        p_query: appliedQuery || null,
+        p_from: from || null,
+        p_to: to || null,
+        p_type: kind,
       });
-      toast(status === "done" ? "Withdrawal marked successful" : "Withdrawal rejected and refunded");
-      setSelected(null);
-      await load();
-      onChanged();
+      setRecords(Array.isArray(result) ? result : []);
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Could not update withdrawal");
+      toast(error instanceof Error ? error.message : "Could not load financial history");
+      setRecords([]);
     } finally {
-      setWorking(false);
+      setBusy(false);
     }
-  }
+  }, [appliedQuery,from,to,kind,toast]);
 
-  const table = selected ? {
-    head: ["Type", "Reference", "Member", "Amount", "Status", "Date"],
-    body: [[
-      selected.record_type === "withdrawal" ? "Withdrawal" : selected.source,
-      selected.public_reference,
-      selected.member,
-      money(Number(selected.amount)),
-      selected.display_status,
-      when(selected.created_at),
-    ]],
-  } : undefined;
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   return (
     <section className="grid gap-5">
       <header>
         <h1 className="text-3xl">Withdrawals / Deposits</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted">
-          Search wallet outflows and incoming credits by record ID, member funding account, bank account or member details. Open a row for its full record.
+          Search financial records by record ID, member funding account ID, member name, email or phone. Withdrawals need desk action; deposits are recorded automatically.
         </p>
       </header>
 
-      <form
-        className="grid gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void load();
-        }}
-      >
-        <label className="grid gap-1 text-xs text-muted">
+      <form className="grid gap-3" onSubmit={(event) => {
+        event.preventDefault();
+        setAppliedQuery(query.trim());
+      }}>
+        <label className="grid gap-1 text-sm">
           Search records
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="SHW / SHD ID, funding account, bank account, member or email"
-            className="min-w-0 rounded-xl border border-border bg-bg px-3 py-2.5 text-sm"
+            placeholder="SHW-… / SHD-… / funding account ID"
+            className="rounded-xl border border-border bg-bg px-3 py-2.5 font-mono text-sm"
           />
         </label>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1fr_180px_auto] sm:items-end">
-          <label className="grid gap-1 text-xs text-muted">
-            From
-            <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="min-w-0 rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg" />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-sm">
+            From date
+            <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="rounded-xl border border-border bg-bg px-3 py-2.5 text-sm" />
           </label>
-          <label className="grid gap-1 text-xs text-muted">
-            To
-            <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="min-w-0 rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg" />
+          <label className="grid gap-1 text-sm">
+            To date
+            <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="rounded-xl border border-border bg-bg px-3 py-2.5 text-sm" />
           </label>
-          <label className="col-span-2 grid gap-1 text-xs text-muted sm:col-span-1">
-            Status
-            <select value={filter} onChange={(event) => setFilter(event.target.value)} className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg">
-              <option value="all">All records</option>
-              <option value="processing">Processing</option>
-              <option value="successful">Successful</option>
-              <option value="rejected">Rejected</option>
-              <option value="test">Test credits</option>
-            </select>
-          </label>
-          <button type="submit" className="col-span-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-fg sm:col-span-1">
-            Search
-          </button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-4 text-sm">
+            {(["all","withdrawal","deposit"] as const).map((value) => (
+              <button key={value} type="button" className={kind===value ? "font-semibold text-fg" : "text-muted"} onClick={() => setKind(value)}>
+                {value === "all" ? "All records" : value === "withdrawal" ? "Withdrawals" : "Deposits"}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <button type="button" className="rounded-full border border-border px-4 py-2 text-sm" onClick={() => {
+              setQuery("");
+              setAppliedQuery("");
+              setFrom("");
+              setTo("");
+              setKind("all");
+            }}>Clear</button>
+            <button type="submit" className="rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg">Search</button>
+          </div>
         </div>
       </form>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-xs text-muted">
-        <span>{rows.length} record(s)</span>
-        <span>Withdrawals are processed by staff. Deposits are history-only.</span>
+      <div className="flex items-center justify-between border-b border-border pb-2 text-xs text-muted">
+        <span>{records.length} record(s)</span>
+        <span>Newest first · up to 500 records</span>
       </div>
-      {busy ? <HeartbeatLoader label="Loading money history" /> : null}
-      {!busy && rows.length === 0 ? <p className="py-6 text-sm text-muted">No matching withdrawals or deposits.</p> : null}
+      {busy ? <HeartbeatLoader label="Loading financial history" /> : null}
+      {!busy && records.length===0 ? <p className="text-sm text-muted">No financial records match these filters.</p> : null}
       <ul className="grid">
-        {rows.map((row) => (
-          <li key={row.public_reference || `${row.record_type}-${row.wallet_tx_id}`} className="border-b border-border">
-            <button type="button" className="grid w-full gap-2 py-4 text-left hover:bg-card/40 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto] sm:items-center" onClick={() => setSelected(row)}>
-              <span className="min-w-0">
-                <span className="block font-mono text-sm font-semibold">{row.public_reference || "Reference pending"}</span>
-                <span className="mt-1 block text-sm">{row.member} · {row.record_type === "withdrawal" ? "Withdrawal" : row.source}</span>
-                <span className="mt-1 block text-xs text-muted">{row.account_number || row.email}</span>
-              </span>
-              <span className="text-xs text-muted">{when(row.created_at)}</span>
-              <span className="flex items-center justify-between gap-3 sm:justify-end">
-                <span className="text-sm font-semibold tabular-nums">{money(Number(row.amount))}</span>
-                {moneyStatusLabel(row)}
-              </span>
+        {records.map((record) => (
+          <li key={`${record.record_type}-${record.internal_id}`} className="border-b border-border py-4">
+            <button type="button" className="grid w-full gap-2 text-left sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" onClick={() => setSelected(record)}>
+              <div className="grid min-w-0 gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold">{record.record_type === "withdrawal" ? "Withdrawal" : "Deposit"}</span>
+                  <span className={recordStatusClass(record.status)}>{record.status.toUpperCase()}</span>
+                  <span className="text-xs text-muted">{when(record.created_at)}</span>
+                </div>
+                <span className="break-all font-mono text-xs text-muted">{record.record_id || `${record.record_type}-${record.internal_id}`}</span>
+                <span className="text-sm">{record.member} · {record.account_id || "No funding account linked"}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3 sm:justify-end">
+                <span className="font-semibold tabular-nums">{formatHealth(Number(record.amount))}</span>
+                <span className="text-xs font-semibold text-primary">View details →</span>
+              </div>
             </button>
           </li>
         ))}
       </ul>
-
-      {selected ? (
-        <div
-          className="fixed inset-0 z-[90] grid place-items-center p-3 sm:p-6"
-          style={{ background: "rgba(0,0,0,.70)", backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)" }}
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setSelected(null);
-          }}
-          role="presentation"
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="money-record-title"
-            className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-border bg-bg p-4 shadow-2xl sm:p-6"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-4 border-b border-border pb-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Complete transaction record</p>
-                <h2 id="money-record-title" className="mt-1 text-xl font-semibold">{selected.record_type === "withdrawal" ? "Withdrawal" : selected.source}</h2>
-                <div className="mt-2">{moneyStatusLabel(selected)}</div>
-              </div>
-              <button type="button" className="rounded-full border border-border px-3 py-1.5 text-sm" onClick={() => setSelected(null)}>
-                Close
-              </button>
-            </div>
-
-            <div className="grid gap-4 py-5 sm:grid-cols-[minmax(0,1fr)_auto]">
-              <div className="grid content-start gap-3">
-                <ScannableRecordId value={selected.public_reference} label={selected.record_type === "withdrawal" ? "Withdrawal ID" : "Deposit ID"} />
-                <div className="grid gap-2 text-sm sm:grid-cols-2">
-                  {[
-                    ["Member", selected.member],
-                    ["Email", selected.email || "-"],
-                    ["Phone", selected.phone || "-"],
-                    ["Funding account ID", selected.account_number || "-"],
-                    ["Account UUID", selected.user_id],
-                    ["Amount", money(Number(selected.amount))],
-                    ["Created", when(selected.created_at)],
-                    ["Processed", selected.handled_at ? when(selected.handled_at) : "Not processed"],
-                    ["Handled by", selected.handled_by || "-"],
-                    ["Wallet transaction", selected.wallet_tx_id ? String(selected.wallet_tx_id) : "-"],
-                    ["Source", selected.source],
-                    ["Bank", selected.bank_name || "-"],
-                    ["Account name", selected.bank_account_name || "-"],
-                    ["Bank account number", selected.bank_account || "-"],
-                    ["Refund amount", selected.refund_amount == null ? "-" : money(Number(selected.refund_amount))],
-                    ["Refund date", selected.refund_at ? when(selected.refund_at) : "-"],
-                  ].map(([label, value]) => (
-                    <div key={label} className="border-b border-border py-2">
-                      <p className="text-xs text-muted">{label}</p>
-                      <p className="mt-1 break-words font-medium">{value}</p>
-                    </div>
-                  ))}
-                </div>
-                {selected.detail ? <div><p className="text-xs text-muted">Request detail</p><p className="mt-1 whitespace-pre-wrap text-sm">{selected.detail}</p></div> : null}
-                {selected.note ? <div><p className="text-xs text-muted">Ledger note</p><p className="mt-1 whitespace-pre-wrap text-sm">{selected.note}</p></div> : null}
-              </div>
-              <aside className="grid content-start gap-2 sm:min-w-48">
-                <button type="button" className="rounded-lg border border-border px-3 py-2 text-sm font-semibold" onClick={() => printSlip("Withdrawal / Deposit record", selectedRows, table)}>
-                  Print record
-                </button>
-                <button type="button" className="rounded-lg border border-border px-3 py-2 text-sm font-semibold" onClick={() => void downloadSlip(`${selected.public_reference || "money-record"}.pdf`, "Withdrawal / Deposit record", selectedRows, table)}>
-                  Download PDF
-                </button>
-                {selected.record_type === "withdrawal" && selected.raw_status === "open" ? (
-                  <>
-                    <button type="button" disabled={working} className="rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-fg disabled:opacity-50" onClick={() => void setWithdrawalStatus("done")}>
-                      {working ? "Saving" : "Mark successful"}
-                    </button>
-                    <button type="button" disabled={working} className="rounded-lg border border-red-500/40 px-3 py-2 text-sm font-semibold text-red-700 dark:text-red-400 disabled:opacity-50" onClick={() => void setWithdrawalStatus("rejected")}>
-                      Reject and refund
-                    </button>
-                  </>
-                ) : null}
-                {selected.record_type === "deposit" ? <p className="text-xs text-muted">Deposits are automatically recorded from wallet credits. No manual approval is required here.</p> : null}
-              </aside>
-            </div>
-          </section>
-        </div>
-      ) : null}
+      {selected ? <FinancialRecordModal record={selected} onClose={closeSelected} /> : null}
     </section>
   );
 }
 
-function QueuePane({ kind, onChanged }: { kind: string; onChanged?: () => void }) {
+function QueuePane({ kind }: { kind: string }) {
   const { toast } = useToast();
   const copy = QUEUE_COPY[kind];
   const [rows, setRows] = useState<QueueRow[]>([]);
@@ -906,39 +883,18 @@ function QueuePane({ kind, onChanged }: { kind: string; onChanged?: () => void }
   const [reply, setReply] = useState<Record<number, string>>({});
   const [carrier, setCarrier] = useState<Record<number, string>>({});
   const [tracking, setTracking] = useState<Record<number, string>>({});
-  const [visitSearch, setVisitSearch] = useState("");
+  const [visitQuery, setVisitQuery] = useState("");
+  const [visitResults, setVisitResults] = useState<VisitSearchRow[] | null>(null);
+  const [expandedVisit, setExpandedVisit] = useState<number | null>(null);
 
-  async function load(status = filter, search = visitSearch) {
+  async function load(status = filter) {
     setBusy(true);
     try {
-      if (kind === "visit") {
-        const result = await rpc<Array<Record<string, unknown>>>("sh_admin_visit_search", {
-          p_query: search.trim(),
-          p_status: status,
-        });
-        setRows((Array.isArray(result) ? result : []).map((item) => ({
-          id: Number(item.desk_id || 0),
-          kind: "visit",
-          user_id: String(item.user_id || ""),
-          member: String(item.member || "Member"),
-          email: String(item.email || ""),
-          phone: String(item.phone || ""),
-          tier: String(item.tier || "none"),
-          title: `${item.kind === "audio" ? "Audio call" : "Physical visit"} · ${item.duration_min} min`,
-          detail: String(item.detail || item.notes || ""),
-          amount: Number(item.health_cost || 0),
-          status: String(item.status || "scheduled"),
-          reply: null,
-          created_at: String(item.created_at || item.scheduled_at || new Date().toISOString()),
-          public_reference: String(item.public_reference || ""),
-          account_number: String(item.account_number || ""),
-          appointment_id: Number(item.appointment_id || 0),
-          scheduled_at: String(item.scheduled_at || ""),
-        } as QueueRow)));
-      } else {
-        const data = await rpc<QueueRow[]>("sh_admin_queue", { p_kind: kind, p_status: status });
-        setRows(Array.isArray(data) ? data : []);
-      }
+      const data = await rpc<QueueRow[]>(
+        kind === "visit" ? "sh_admin_queue_with_ids" : "sh_admin_queue",
+        { p_kind: kind, p_status: status },
+      );
+      setRows(Array.isArray(data) ? data : []);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not load the queue");
     } finally {
@@ -952,12 +908,38 @@ function QueuePane({ kind, onChanged }: { kind: string; onChanged?: () => void }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind]);
 
+  async function searchVisits(event: FormEvent) {
+    event.preventDefault();
+    const query = visitQuery.trim();
+    if (query.length < 2) {
+      toast("Enter at least 2 characters: a Visit ID or funding account ID.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await rpc<VisitSearchRow[]>("sh_admin_visit_search", { p_query: query, p_status: "all" });
+      setVisitResults(Array.isArray(result) ? result : []);
+      setExpandedVisit(null);
+    } catch (error) {
+      setVisitResults([]);
+      toast(error instanceof Error ? error.message : "Could not search visits");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearVisitSearch() {
+    setVisitQuery("");
+    setVisitResults(null);
+    setExpandedVisit(null);
+    await load("open");
+  }
+
   async function act(id: number, status: string) {
     try {
       await rpc("sh_admin_act", { p_id: id, p_status: status, p_reply: reply[id] || "" });
       toast(status === "rejected" ? "Returned to the wallet" : "Saved");
       await load();
-      onChanged?.();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not update");
     }
@@ -973,7 +955,6 @@ function QueuePane({ kind, onChanged }: { kind: string; onChanged?: () => void }
       });
       toast("The member can see this step");
       await load();
-      onChanged?.();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not update the order");
     }
@@ -986,33 +967,78 @@ function QueuePane({ kind, onChanged }: { kind: string; onChanged?: () => void }
         <p className="mt-2 max-w-2xl text-sm text-muted">{copy.lead}</p>
       </div>
       {kind === "visit" ? (
-        <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); void load(filter); }}>
+        <form className="flex flex-wrap gap-2" onSubmit={(event) => void searchVisits(event)}>
           <input
-            value={visitSearch}
-            onChange={(event) => setVisitSearch(event.target.value)}
-            placeholder="Search by Visit ID, funding account, email or phone"
-            className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 text-sm"
+            value={visitQuery}
+            onChange={(event) => setVisitQuery(event.target.value.toUpperCase())}
+            placeholder="Search by Visit ID or funding account ID"
+            className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 font-mono text-sm"
           />
           <button type="submit" className="rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg">Search visits</button>
+          {visitResults !== null ? <button type="button" className="rounded-full border border-border px-4 py-2 text-sm" onClick={() => void clearVisitSearch()}>Clear</button> : null}
         </form>
       ) : null}
-      <div className="flex gap-3 text-sm">
-        {["open", "done", "all"].map((id) => (
-          <button
-            key={id}
-            type="button"
-            className={filter === id ? "font-semibold text-fg" : "text-muted"}
-            onClick={() => {
-              setFilter(id);
-              void load(id);
-            }}
-          >
-            {id === "all" ? "All" : id === "open" ? "Waiting" : "Closed"}
-          </button>
-        ))}
-      </div>
-      {busy ? <HeartbeatLoader label="Loading the queue" /> : null}
-      {!busy && rows.length === 0 ? <p className="text-sm text-muted">Nothing in this list.</p> : null}
+      {kind === "visit" && visitResults !== null ? (
+        <div className="grid gap-3">
+          <p className="text-xs text-muted">{visitResults.length} matching visit(s)</p>
+          {visitResults.length === 0 ? <p className="text-sm text-muted">No visits match that ID or account.</p> : null}
+          <ul className="grid">
+            {visitResults.map((visit) => (
+              <li key={visit.internal_id} className="border-b border-border py-3">
+                <button type="button" className="grid w-full gap-1 text-left sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" onClick={() => setExpandedVisit((current) => current === visit.internal_id ? null : visit.internal_id)}>
+                  <span className="grid min-w-0 gap-1">
+                    <span className="font-semibold">{visit.member} · {visit.visit_type === "audio" ? "Audio call" : "Physical visit"}</span>
+                    <span className="break-all font-mono text-xs text-muted">{visit.visit_id}</span>
+                    <span className="text-xs text-muted">{visit.account_id || "No funding account"} · {visit.email}</span>
+                  </span>
+                  <span className={`text-sm font-semibold ${visit.status === "done" ? "text-ok" : visit.status === "cancelled" ? "text-danger" : "text-muted"}`}>{visit.status} · {expandedVisit === visit.internal_id ? "Hide" : "Details"}</span>
+                </button>
+                {expandedVisit === visit.internal_id ? (
+                  <div className="mt-3 grid gap-2 rounded-xl border border-border p-3 text-sm">
+                    <p>Scheduled: {when(visit.scheduled_at)}</p>
+                    <p>Duration: {visit.duration_min} minutes</p>
+                    <p>Amount: {money(Number(visit.health_cost))}</p>
+                    <p>Visit ID: <span className="font-mono">{visit.visit_id}</span></p>
+                    <p>Funding account: <span className="font-mono">{visit.account_id || "-"}</span></p>
+                    <p>Email: {visit.email || "-"}</p>
+                    <p>Phone: {visit.phone || "-"}</p>
+                    <p>Notes: {visit.notes || "-"}</p>
+                    <p>Booked: {when(visit.created_at)}</p>
+                    {visit.desk_request_id && (visit.status === "scheduled" || visit.status === "confirmed") ? (
+                      <div className="flex flex-wrap gap-3 border-t border-border pt-3">
+                        {visit.status === "scheduled" || visit.status === "open" ? <button type="button" className="font-semibold text-primary" onClick={() => void act(visit.desk_request_id!, "confirmed")}>Confirm visit</button> : null}
+                        {visit.status === "confirmed" ? <button type="button" className="font-semibold text-primary" onClick={() => void act(visit.desk_request_id!, "done")}>Mark done</button> : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <>
+          <div className="flex gap-3 text-sm">
+            {["open", "done", "all"].map((id) => (
+              <button
+                key={id}
+                type="button"
+                className={filter === id ? "font-semibold text-fg" : "text-muted"}
+                onClick={() => {
+                  setFilter(id);
+                  setVisitResults(null);
+                  void load(id);
+                }}
+              >
+                {id === "all" ? "All" : id === "open" ? "Waiting" : "Closed"}
+              </button>
+            ))}
+          </div>
+          {busy ? <HeartbeatLoader label="Loading the queue" /> : null}
+          {!busy && rows.length === 0 ? <p className="text-sm text-muted">Nothing in this list.</p> : null}
+        </>
+      )}
+      {visitResults === null ? (
       <ul className="grid">
         {rows.map((row) => (
           <li key={row.id} className="grid gap-2 border-b border-border py-4">
@@ -1022,13 +1048,8 @@ function QueuePane({ kind, onChanged }: { kind: string; onChanged?: () => void }
               <StatusChip label={row.status} tone={statusTone(row.status)} />
               <span className="text-xs text-muted">{when(row.created_at)}</span>
             </div>
-            {kind === "visit" ? (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                {row.public_reference ? <ScannableRecordId value={row.public_reference} label="Visit ID" /> : null}
-                {row.account_number ? <span className="text-xs text-muted">Funding account: <strong className="font-mono">{row.account_number}</strong></span> : null}
-              </div>
-            ) : null}
             <p className="text-sm">{row.title}</p>
+            {kind === "visit" && row.visit_id ? <p className="font-mono text-xs font-semibold text-muted">{row.visit_id}</p> : null}
             {row.detail ? <p className="whitespace-pre-wrap text-sm text-muted">{row.detail}</p> : null}
             {kind === "pharmacy" ? (
               <p className="text-sm text-muted">
@@ -1056,7 +1077,7 @@ function QueuePane({ kind, onChanged }: { kind: string; onChanged?: () => void }
                     className="min-w-[16rem] flex-1 rounded-lg border border-border bg-bg px-3 py-2 text-sm"
                   />
                 ) : null}
-                {kind === "visit" && row.status === "open" && row.id > 0 ? (
+                {kind === "visit" && row.status === "open" ? (
                   <button type="button" className="text-sm font-semibold text-primary" onClick={() => void act(row.id, "confirmed")}>
                     Confirm
                   </button>
@@ -1095,12 +1116,6 @@ function QueuePane({ kind, onChanged }: { kind: string; onChanged?: () => void }
                       {row.fulfill === "delivery" ? "Delivered" : "Collected"}
                     </button>
                   </>
-                ) : kind === "visit" ? (
-                  row.id > 0 && row.status === "confirmed" ? (
-                    <button type="button" className="text-sm font-semibold text-primary" onClick={() => void act(row.id, "done")}>
-                      Mark completed
-                    </button>
-                  ) : null
                 ) : (
                   <button type="button" className="text-sm font-semibold text-primary" onClick={() => void act(row.id, kind === "enquiry" ? "replied" : "done")}>
                     {copy.done}
@@ -1116,6 +1131,7 @@ function QueuePane({ kind, onChanged }: { kind: string; onChanged?: () => void }
           </li>
         ))}
       </ul>
+      ) : null}
     </section>
   );
 }
@@ -1306,8 +1322,7 @@ function ReceptionPane() {
   const [card, setCard] = useState<CardHit | null>(null);
   const [orderNumber, setOrderNumber] = useState("");
   const [orderHit, setOrderHit] = useState<PharmacyOrderHit | null>(null);
-  const [moneyHit, setMoneyHit] = useState<MoneyRecord | null>(null);
-  const [visitHit, setVisitHit] = useState<AdminVisitHit | null>(null);
+  const [financialHit, setFinancialHit] = useState<FinancialRecord | null>(null);
   const [orderBusy, setOrderBusy] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
@@ -1368,38 +1383,21 @@ function ReceptionPane() {
 
   const lookupOrder = useCallback(async (value: string) => {
     const raw = value.trim().toUpperCase();
-    const input = raw.replace(/\s+/g, "");
+    const orderMatch = raw.match(/SHO-[0-9]{6}-[A-F0-9]{8}/);
+    const input = orderMatch?.[0] || raw.replace(/\s+/g, "");
     if (!input) {
-      toast("Enter or scan a desk record ID.");
+      toast("Enter or scan an order number.");
       return;
     }
     setOrderNumber(input);
     setOrderBusy(true);
     setScannerError(null);
-    setOrderHit(null);
-    setMoneyHit(null);
-    setVisitHit(null);
     try {
-      if (/^SHW-[0-9]{6}-[A-F0-9]{10}$/.test(input) || /^SHD-[0-9]{6}-[A-F0-9]{10}$/.test(input)) {
-        const result = await rpc<MoneyRecord>("sh_admin_money_lookup", { p_reference: input });
-        setMoneyHit(result);
-        setScannerStatus("Withdrawal or deposit ID recognised.");
-      } else if (/^SHV-[0-9]{6}-[A-F0-9]{10}$/.test(input)) {
-        const result = await rpc<AdminVisitHit>("sh_admin_visit_lookup", { p_reference: input });
-        setVisitHit(result);
-        setScannerStatus("Visit ID recognised.");
-      } else if (/^SHO-[0-9]{6}-[A-F0-9]{8}$/.test(input)) {
-        const result = await rpc<PharmacyOrderHit>("sh_admin_lookup_order", { p_order_number: input });
-        setOrderHit(result);
-        setScannerStatus("Pharmacy order recognised.");
-      } else {
-        throw new Error("Use a Care Quota code, pharmacy order ID, withdrawal/deposit ID or Visit ID.");
-      }
+      const result = await rpc<PharmacyOrderHit>("sh_admin_lookup_order", { p_order_number: input });
+      setOrderHit(result);
     } catch (error) {
       setOrderHit(null);
-      setMoneyHit(null);
-      setVisitHit(null);
-      setScannerError(error instanceof Error ? error.message : "No desk record matched that ID");
+      toast(error instanceof Error ? error.message : "No pharmacy order matched that number");
     } finally {
       setOrderBusy(false);
     }
@@ -1434,7 +1432,7 @@ function ReceptionPane() {
           controls?.stop();
           setScannerStatus("Order number detected.");
           setScannerOpen(false);
-          void lookupOrder(result.getText());
+          void lookupReference(result.getText());
         },
       );
       controls = pendingControls;
@@ -1456,7 +1454,7 @@ function ReceptionPane() {
       disposed = true;
       controls?.stop();
     };
-  }, [scannerOpen, lookupOrder]);
+  }, [scannerOpen, lookupReference]);
 
   async function scanOrderImage(file: File) {
     if (!file) return;
@@ -1469,7 +1467,7 @@ function ReceptionPane() {
       const reader = new BrowserQRCodeReader();
       const result = await reader.decodeFromImageUrl(imageUrl);
       setScannerStatus("Order number detected.");
-      await lookupOrder(result.getText());
+      await lookupReference(result.getText());
     } catch (error) {
       setScannerError(error instanceof Error
         ? error.message
@@ -1529,7 +1527,8 @@ function ReceptionPane() {
           <p className="font-semibold">{hit.member}</p>
           <p className="text-muted">{hit.email} {hit.phone ? `· ${hit.phone}` : ""}</p>
           <p>Plan {hit.tier} · plan quota left {hit.plan_quota ?? "none"}%</p>
-          <p>Code {hit.code} · {hit.remaining}% left of {hit.allocated}% · {hit.status === "active" ? <span className="font-bold text-emerald-700 dark:text-emerald-400">ACTIVE</span> : <span className="font-bold text-red-700 dark:text-red-400">{hit.status === "used" ? "USED" : hit.status === "cancelled" ? "CANCELLED" : hit.status === "expired" ? "EXPIRED" : "ERROR"}</span>}</p>
+          <p>Code {hit.code} · {hit.remaining}% left of {hit.allocated}%</p>
+          <p className={hit.status === "active" ? "font-bold text-ok" : "font-bold text-danger"}>{hit.status === "active" ? "Active" : "Error"}</p>
           <p className="text-muted">Funding account {hit.account_number || "none"} · issued {when(hit.issued_at)}</p>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
             <button type="button" className="text-sm font-semibold text-primary" onClick={() => printSlip("Care Quota information", infoRows(hit))}>
@@ -1570,25 +1569,25 @@ function ReceptionPane() {
 
       <div className="grid gap-3 border-b border-border pb-6">
         <div>
-          <h2 className="text-xl">Desk record lookup</h2>
-          <p className="mt-1 text-sm text-muted">Enter or scan a Care Quota, pharmacy, withdrawal, deposit or visit ID.</p>
+          <h2 className="text-xl">Find a record</h2>
+          <p className="mt-1 text-sm text-muted">Enter or scan a pharmacy order (SHO), withdrawal (SHW) or deposit (SHD) ID. Withdrawal and deposit QR codes open the complete financial record.</p>
         </div>
         <form
           className="flex flex-wrap gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            void lookupOrder(orderNumber);
+            void lookupReference(orderNumber);
           }}
         >
           <input
             value={orderNumber}
             onChange={(event) => setOrderNumber(event.target.value.toUpperCase())}
-            placeholder="SHW / SHD / SHV / SHO record ID"
+            placeholder="SHO-… / SHW-… / SHD-…"
             autoComplete="off"
             className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 font-mono text-sm"
           />
           <button type="submit" disabled={orderBusy} className="btn-press rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg disabled:opacity-50">
-            {orderBusy ? "Checking" : "Find order"}
+            {orderBusy ? "Checking" : "Find record"}
           </button>
           <button
             type="button"
@@ -1609,7 +1608,7 @@ function ReceptionPane() {
               playsInline
               autoPlay
               className="max-h-72 w-full rounded-lg bg-black object-cover"
-              aria-label="Camera view for scanning a Sure Health desk record QR code"
+              aria-label="Camera view for scanning a pharmacy order QR code"
             />
             <p className="text-sm text-muted" role="status">{scannerStatus}</p>
             <p className="text-xs text-muted">Allow camera access when your browser asks, then hold the order QR code steady in the frame.</p>
@@ -1632,83 +1631,6 @@ function ReceptionPane() {
         {imageScanBusy ? <p className="text-xs text-muted" role="status">Reading QR image...</p> : null}
         {scannerError ? <p className="text-sm text-danger" role="alert">{scannerError}</p> : null}
         <p className="text-xs text-muted">A handheld scanner can also type the order number into the field above.</p>
-
-        {moneyHit ? (
-          <div className="grid gap-3 rounded-xl border border-border p-4 text-sm">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p className="font-mono font-semibold">{moneyHit.public_reference}</p>
-                <p className="mt-1 font-semibold">{moneyHit.member}</p>
-                <p className="text-xs text-muted">{moneyHit.email} · {moneyHit.phone}</p>
-              </div>
-              {moneyStatusLabel(moneyHit)}
-            </div>
-            <ScannableRecordId value={moneyHit.public_reference} label={moneyHit.record_type === "withdrawal" ? "Withdrawal ID" : "Deposit ID"} />
-            <p>Type: {moneyHit.record_type === "withdrawal" ? "Withdrawal" : moneyHit.source}</p>
-            <p>Amount: <strong>{money(Number(moneyHit.amount))}</strong></p>
-            <p>Funding account: <strong className="font-mono">{moneyHit.account_number || "None"}</strong></p>
-            {moneyHit.record_type === "withdrawal" ? (
-              <>
-                <p>Bank: {moneyHit.bank_name || "-"}</p>
-                <p>Account name: {moneyHit.bank_account_name || "-"}</p>
-                <p>Bank account: {moneyHit.bank_account || "-"}</p>
-                <p className="text-muted">Created {when(moneyHit.created_at)} · {moneyHit.handled_at ? `Processed ${when(moneyHit.handled_at)}` : "Not processed"}</p>
-                {moneyHit.detail ? <p className="whitespace-pre-wrap text-muted">{moneyHit.detail}</p> : null}
-                {moneyHit.raw_status === "open" && moneyHit.desk_id ? (
-                  <div className="flex flex-wrap gap-4">
-                    <button type="button" className="font-semibold text-primary" onClick={() => void rpc("sh_admin_act", { p_id: moneyHit.desk_id, p_status: "done", p_reply: "" }).then(() => lookupOrder(moneyHit.public_reference)).catch((err) => toast(err.message))}>Mark successful</button>
-                    <button type="button" className="font-semibold text-danger" onClick={() => void rpc("sh_admin_act", { p_id: moneyHit.desk_id, p_status: "rejected", p_reply: "" }).then(() => lookupOrder(moneyHit.public_reference)).catch((err) => toast(err.message))}>Reject and refund</button>
-                  </div>
-                ) : null}
-              </>
-            ) : (
-              <p className="text-muted">{moneyHit.source === "Test credit" ? "Test-mode wallet credit. This is not a bank deposit." : "Automatically recorded wallet deposit."}</p>
-            )}
-            <div className="flex flex-wrap gap-4 border-t border-border pt-3">
-              <button type="button" className="font-semibold text-primary" onClick={() => printSlip("Withdrawal / Deposit information", [
-                { label: "Reference", value: moneyHit.public_reference },
-                { label: "Type", value: moneyHit.record_type },
-                { label: "Member", value: moneyHit.member },
-                { label: "Funding account", value: moneyHit.account_number || "-" },
-                { label: "Amount", value: money(Number(moneyHit.amount)) },
-                { label: "Status", value: moneyHit.display_status },
-                { label: "Created", value: when(moneyHit.created_at) },
-                { label: "Details", value: moneyHit.detail || moneyHit.note || "-" },
-              ])}>Print record</button>
-              <button type="button" className="font-semibold text-primary" onClick={() => void downloadSlip(`${moneyHit.public_reference}.pdf`, "Withdrawal / Deposit information", [
-                { label: "Reference", value: moneyHit.public_reference },
-                { label: "Type", value: moneyHit.record_type },
-                { label: "Member", value: moneyHit.member },
-                { label: "Funding account", value: moneyHit.account_number || "-" },
-                { label: "Amount", value: money(Number(moneyHit.amount)) },
-                { label: "Status", value: moneyHit.display_status },
-                { label: "Created", value: when(moneyHit.created_at) },
-                { label: "Details", value: moneyHit.detail || moneyHit.note || "-" },
-              ])}>Download record</button>
-            </div>
-          </div>
-        ) : null}
-
-        {visitHit ? (
-          <div className="grid gap-2 rounded-xl border border-border p-4 text-sm">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p className="font-mono font-semibold">{visitHit.public_reference}</p>
-                <p className="mt-1 font-semibold">{visitHit.member}</p>
-                <p className="text-xs text-muted">{visitHit.email} · {visitHit.phone}</p>
-              </div>
-              <span className={visitHit.status === "done" ? "font-bold text-emerald-700 dark:text-emerald-400" : ["cancelled","rejected"].includes(visitHit.status) ? "font-bold text-red-700 dark:text-red-400" : "font-semibold text-muted"}>
-                {visitHit.status === "done" ? "SUCCESSFUL" : ["cancelled","rejected"].includes(visitHit.status) ? "ERROR" : visitHit.status.toUpperCase()}
-              </span>
-            </div>
-            <ScannableRecordId value={visitHit.public_reference} label="Visit ID" />
-            <p>Funding account: <strong className="font-mono">{visitHit.account_number || "None"}</strong></p>
-            <p>{visitHit.kind === "audio" ? "Audio consultation" : "Physical consultation"} · {visitHit.duration_min} min</p>
-            <p>Scheduled: {when(visitHit.scheduled_at)}</p>
-            <p>Cost: {money(Number(visitHit.health_cost))} · {visitHit.tier} plan</p>
-            {visitHit.detail || visitHit.notes ? <p className="whitespace-pre-wrap text-muted">{visitHit.detail || visitHit.notes}</p> : null}
-          </div>
-        ) : null}
 
         {orderHit ? (
           <div className="grid gap-3 rounded-xl border border-border p-4 text-sm">
@@ -2017,20 +1939,18 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
   const [name, setName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<number | "">("");
-  const [invitePassword, setInvitePassword] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
   const [sheet, setSheet] = useState<StaffAction[]>([]);
   const [editRole, setEditRole] = useState<number | "">("");
-  const [editPassword, setEditPassword] = useState("");
-  const [showInvitePassword, setShowInvitePassword] = useState(false);
-  const [showEditPassword, setShowEditPassword] = useState(false);
-  const [createdAccess, setCreatedAccess] = useState<{ email: string; password: string } | null>(null);
+  const [totpCode, setTotpCode] = useState("");
+  const [rotatedCode, setRotatedCode] = useState("");
+  const [rotating, setRotating] = useState(false);
 
   async function load() {
     try {
       setData(await rpc<RolesPayload>("sh_admin_roles"));
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not load roles");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not load roles");
     }
   }
 
@@ -2039,315 +1959,317 @@ function RolesPane({ superAdmin }: { superAdmin: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function createRole(e: FormEvent) {
-    e.preventDefault();
+  async function createRole(event: FormEvent) {
+    event.preventDefault();
+    if (!superAdmin) return;
     try {
       await rpc("sh_admin_create_role", { p_name: name });
       setName("");
-      toast("Role created");
+      toast("Custom role created");
       await load();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not create the role");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not create the role");
     }
   }
 
   async function deleteRole(role: RoleRow) {
-    if (!window.confirm(`Delete the custom role "${role.name}"? Reassign all staff and remove pending invites first.`)) return;
+    if (!superAdmin || role.system) return;
     try {
       await rpc("sh_admin_delete_role", { p_role_id: role.id });
       toast("Custom role deleted");
       await load();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not delete that role");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not delete the role");
     }
   }
 
-  function generatePassword(target: "invite" | "edit") {
-    const bytes = new Uint8Array(20);
-    window.crypto.getRandomValues(bytes);
-    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
-    const password = Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
-    if (target === "invite") {
-      setInvitePassword(password);
-      setShowInvitePassword(true);
-    } else {
-      setEditPassword(password);
-      setShowEditPassword(true);
-    }
-  }
-
-  async function copyCredentials() {
-    if (!createdAccess) return;
+  async function toggle(roleId: number, permission: string, enabled: boolean) {
+    if (!superAdmin) return;
     try {
-      await navigator.clipboard.writeText(`Email: ${createdAccess.email}\nTemporary password: ${createdAccess.password}\nSign in: /admin`);
-      toast("Login details copied. Share them through your approved private channel.");
-    } catch {
-      toast("Clipboard unavailable. Copy the details from this screen.");
-    }
-  }
-
-  async function toggle(roleId: number, perm: string, on: boolean) {
-    try {
-      await rpc("sh_admin_set_permission", { p_role_id: roleId, p_permission: perm, p_on: on });
+      await rpc("sh_admin_set_permission", {
+        p_role_id: roleId,
+        p_permission: permission,
+        p_on: enabled,
+      });
       await load();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not change that");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not change role permission");
     }
   }
 
-  async function invite(e: FormEvent) {
-    e.preventDefault();
-    if (inviteRole === "") return;
+  async function invite(event: FormEvent) {
+    event.preventDefault();
+    if (!superAdmin || inviteRole === "") return;
     try {
-      await rpc("sh_admin_provision", {
-        p_email: inviteEmail,
-        p_password: invitePassword,
+      await rpc("sh_admin_invite", {
+        p_email: inviteEmail.trim(),
         p_role_id: inviteRole,
       });
-      setCreatedAccess({ email: inviteEmail.trim(), password: invitePassword });
       setInviteEmail("");
-      setInvitePassword("");
-      toast("Staff account created. Share the temporary login details securely.");
+      setInviteRole("");
+      toast("Role invitation saved. Give the person the signup instructions below.");
       await load();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not create that access");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not invite that staff member");
     }
   }
 
   async function openPerson(email: string, roleId?: number) {
     setPicked(email);
-    setEditPassword("");
     setEditRole(roleId ?? "");
+    setTotpCode("");
+    setRotatedCode("");
     try {
-      const data = await rpc<{ actions: StaffAction[] }>("sh_admin_staff_sheet", { p_email: email });
-      setSheet(Array.isArray(data?.actions) ? data.actions : []);
-    } catch (err) {
+      const result = await rpc<{ actions: StaffAction[] }>("sh_admin_staff_sheet", { p_email: email });
+      setSheet(Array.isArray(result?.actions) ? result.actions : []);
+    } catch (error) {
       setSheet([]);
-      toast(err instanceof Error ? err.message : "Could not open that person");
+      toast(error instanceof Error ? error.message : "Could not open that staff record");
     }
   }
 
-  async function saveAccess(e: FormEvent) {
-    e.preventDefault();
-    if (!picked || editRole === "") return;
+  async function saveAccess(event: FormEvent) {
+    event.preventDefault();
+    if (!superAdmin || !picked || editRole === "") return;
     try {
-      await rpc("sh_admin_provision", {
+      await rpc("sh_admin_invite", {
         p_email: picked,
-        p_password: editPassword,
         p_role_id: editRole,
       });
-      if (editPassword) setCreatedAccess({ email: picked, password: editPassword });
-      setEditPassword("");
-      toast(editPassword ? "Password reissued and role saved" : "Role saved");
+      toast("Staff role assignment updated");
       await load();
       await openPerson(picked, Number(editRole));
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not save that access");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not update that access");
     }
   }
 
-  async function removePerson(email: string) {
+  async function revokeStaff(email: string) {
+    if (!superAdmin) return;
     try {
       await rpc("sh_admin_drop_staff", { p_email: email });
       if (picked === email) {
         setPicked(null);
         setSheet([]);
+        setRotatedCode("");
       }
-      toast("Staff access removed");
+      toast("Staff access revoked. The member account and wallet remain intact.");
       await load();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Could not remove that access");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not revoke staff access");
+    }
+  }
+
+  async function cancelInvite(inviteId: number) {
+    if (!superAdmin) return;
+    try {
+      await rpc("sh_admin_cancel_invite", { p_invite_id: inviteId });
+      toast("Pending invitation cancelled");
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not cancel invitation");
+    }
+  }
+
+  async function rotateAccessCode(event: FormEvent) {
+    event.preventDefault();
+    if (!superAdmin || !picked || totpCode.length !== 6) return;
+    setRotating(true);
+    setRotatedCode("");
+    try {
+      const result = await rpc<{ email: string; access_code: string }>("sh_admin_rotate_staff_code", {
+        p_email: picked,
+        p_totp: totpCode,
+      });
+      setRotatedCode(result.access_code);
+      setTotpCode("");
+      toast("Temporary access code created. It is shown once; the staff member must replace it.");
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not rotate staff access code");
+    } finally {
+      setRotating(false);
+    }
+  }
+
+  async function resetAuthenticator(userId: string) {
+    if (!superAdmin) return;
+    try {
+      await rpc("sh_admin_reset_totp", { p_user_id: userId });
+      toast("Authenticator reset. The staff member must enrol a new one on next sign-in.");
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not reset authenticator");
     }
   }
 
   return (
     <section className="grid gap-6">
-      <div>
-        <h1 className="text-3xl">Roles</h1>
+      <header>
+        <h1 className="text-3xl">Roles and staff access</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted">
-          Configure permissions by role, then provision each staff login. The system creates the account; the staff member signs in at /admin and enrols their own authenticator. Login details are not emailed automatically, so share the temporary password through your approved private channel.
+          Create roles and assign permissions. New staff are invited by email, create their own password and verify their email, then sign in at /admin to enrol their authenticator. Passwords are never shared or displayed by the super admin.
         </p>
-      </div>
-      {!data ? <HeartbeatLoader label="Loading roles" /> : null}
-      {(data?.roles || []).map((role) => {
-        const builtIn = ["reception", "pharmacy", "clinician", "finance"].includes(role.name.toLowerCase());
-        return (
-        <div key={role.id} className="grid gap-2 border-b border-border pb-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">{role.name}</h2>
-            <div className="flex items-center gap-3">
-              <span className="text-xs text-muted">{builtIn ? "Built-in role" : "Custom role"}</span>
-              {superAdmin && !builtIn ? (
-                <button type="button" className="text-xs font-semibold text-danger hover:underline" onClick={() => void deleteRole(role)}>
+      </header>
+
+      {!data ? <HeartbeatLoader label="Loading roles and staff" /> : null}
+
+      <section className="grid gap-3">
+        <h2 className="text-lg font-semibold">Permission roles</h2>
+        {(data?.roles || []).map((role) => (
+          <div key={role.id} className="grid gap-3 border-b border-border pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <h3 className="font-semibold">{role.name}</h3>
+                {role.system ? <span className="rounded-full border border-border px-2 py-0.5 text-[10px] text-muted">Built-in</span> : <span className="rounded-full border border-border px-2 py-0.5 text-[10px] text-muted">Custom</span>}
+              </div>
+              {superAdmin && !role.system ? (
+                <button type="button" className="text-sm font-semibold text-danger" onClick={() => void deleteRole(role)}>
                   Delete role
                 </button>
               ) : null}
             </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-2">
+              {ADMIN_PERMISSIONS.map((permission) => {
+                const checked = role.permissions.includes(permission.id);
+                return (
+                  <label key={permission.id} className={`flex items-center gap-2 text-sm ${superAdmin ? "" : "text-muted"}`}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={!superAdmin}
+                      onChange={(event) => void toggle(role.id, permission.id, event.target.checked)}
+                    />
+                    {permission.label}
+                  </label>
+                );
+              })}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-2">
-            {ADMIN_PERMISSIONS.map((perm) => {
-              const on = role.permissions.includes(perm.id);
-              return (
-                <label key={perm.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={on}
-                    onChange={(e) => void toggle(role.id, perm.id, e.target.checked)}
-                  />
-                  {perm.label}
-                </label>
-              );
-            })}
-          </div>
-        </div>
-        );
-      })}
-      <form className="flex flex-wrap gap-2" onSubmit={createRole}>
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="New role name" className="rounded-xl border border-border bg-bg px-3 py-2 text-sm" />
-        <button type="submit" className="text-sm font-semibold text-primary">Create role</button>
-      </form>
+        ))}
+
+        {superAdmin ? (
+          <form className="flex flex-wrap gap-2" onSubmit={(event) => void createRole(event)}>
+            <input value={name} onChange={(event) => setName(event.target.value)} placeholder="New custom role name" className="rounded-xl border border-border bg-bg px-3 py-2 text-sm" />
+            <button type="submit" disabled={name.trim().length < 2} className="rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg disabled:opacity-50">Create role</button>
+          </form>
+        ) : null}
+        <p className="text-xs text-muted">Built-in roles cannot be deleted. A custom role can be deleted after all staff assignments and pending invitations have been reassigned or removed.</p>
+      </section>
+
       {superAdmin ? (
-      <form className="grid max-w-md gap-2" onSubmit={invite}>
-        <p className="text-sm font-semibold">Provision staff access</p>
-        <input type="email" required value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="Staff email" className="rounded-xl border border-border bg-bg px-3 py-2 text-sm" />
-        <div className="flex gap-2">
-          <input type={showInvitePassword ? "text" : "password"} required minLength={8} value={invitePassword} onChange={(e) => setInvitePassword(e.target.value)} placeholder="Temporary login password" autoComplete="new-password" className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2 text-sm" />
-          <button type="button" className="rounded-lg border border-border px-3 text-xs" onClick={() => setShowInvitePassword((v) => !v)}>{showInvitePassword ? "Hide" : "Show"}</button>
-        </div>
-        <button type="button" className="w-fit text-xs font-semibold text-primary" onClick={() => generatePassword("invite")}>Generate secure password</button>
-        <select
-          required
-          value={inviteRole}
-          onChange={(e) => setInviteRole(Number(e.target.value))}
-          className="rounded-xl border border-border bg-bg px-3 py-2 text-sm"
-        >
-          <option value="">Role</option>
-          {(data?.roles || []).map((r) => (
-            <option key={r.id} value={r.id}>{r.name}</option>
-          ))}
-        </select>
-        <button type="submit" className="btn-press w-fit rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg">
-          Create staff login
-        </button>
-      </form>
-      ) : (
-        <p className="text-sm text-muted">Only the super admin can create a password or change one.</p>
-      )}
-      {createdAccess && superAdmin ? (
-        <section className="grid max-w-md gap-2 border-y border-border py-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-semibold">New login details</h2>
-            <button type="button" className="text-xs text-muted hover:underline" onClick={() => setCreatedAccess(null)}>Dismiss</button>
-          </div>
-          <p className="text-xs text-muted">This password is shown only in this session. Copy it now and share it through your approved private channel.</p>
-          <p className="text-sm">Email: <strong>{createdAccess.email}</strong></p>
-          <p className="break-all font-mono text-sm">Temporary password: <strong>{createdAccess.password}</strong></p>
-          <button type="button" className="w-fit text-sm font-semibold text-primary" onClick={() => void copyCredentials()}>Copy login details</button>
+        <section className="grid gap-3 border-t border-border pt-5">
+          <h2 className="text-lg font-semibold">Invite staff</h2>
+          <form className="grid max-w-lg gap-2" onSubmit={(event) => void invite(event)}>
+            <input type="email" required value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="Staff email address" className="rounded-xl border border-border bg-bg px-3 py-2 text-sm" />
+            <select required value={inviteRole} onChange={(event) => setInviteRole(event.target.value ? Number(event.target.value) : "")} className="rounded-xl border border-border bg-bg px-3 py-2 text-sm">
+              <option value="">Choose role</option>
+              {(data?.roles || []).map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+            </select>
+            <button type="submit" disabled={!inviteEmail.includes("@") || inviteRole === ""} className="w-fit rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg disabled:opacity-50">Create invitation</button>
+          </form>
+          <ol className="grid list-decimal gap-1 pl-5 text-xs leading-relaxed text-muted">
+            <li>Give the staff member the same email address used for this invitation.</li>
+            <li>They open <a href="/login?next=%2Fadmin" className="font-semibold text-primary underline">staff account signup</a>, verify that email and create their own password.</li>
+            <li>They then open <a href="/admin" className="font-semibold text-primary underline">the staff desk</a> and enrol their own authenticator app.</li>
+            <li>The invitation is claimed against their signed-in email. Their permissions come from the assigned role.</li>
+          </ol>
+          <p className="text-xs text-muted">The platform records invitations but does not automatically email them yet. Send the instructions to the staff member using the hospital’s approved channel.</p>
         </section>
       ) : null}
-      <section className="grid max-w-2xl gap-2 border-b border-border pb-4">
-        <h2 className="font-semibold">Staff onboarding sequence</h2>
-        <ol className="grid gap-1 text-sm text-muted">
-          <li>1. Super admin creates the login and assigns a role.</li>
-          <li>2. Share the temporary email/password through your approved private channel. The app does not email passwords.</li>
-          <li>3. Staff member opens <strong>/admin</strong> and signs in. They do not need to register a public member account.</li>
-          <li>4. On first access, they enrol their own authenticator and verify a six-digit code.</li>
-          <li>5. Their visible admin tabs and actions follow the assigned role permissions.</li>
-        </ol>
-      </section>
-      <div className="grid gap-2">
-        <h2 className="text-lg font-semibold">People holding a role</h2>
-        {(data?.staff || []).length === 0 ? <p className="text-sm text-muted">No one assigned yet.</p> : null}
-        {(data?.staff || []).map((s) => (
-          <div key={s.user_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2 text-sm">
-            <button type="button" className="text-left" onClick={() => void openPerson(s.email, s.role_id)}>
-              <span className="font-semibold">{s.name}</span>
-              <span className="text-muted"> · {s.email} · {s.role_name} · {s.active ? "active" : "paused"}</span>
-              <span className={s.totp_enabled ? "text-xs font-semibold text-emerald-700 dark:text-emerald-400" : "text-xs font-semibold text-red-700 dark:text-red-400"}> · 2FA {s.totp_enabled ? "enrolled" : "not set up"}</span>
+
+      <section className="grid gap-3 border-t border-border pt-5">
+        <h2 className="text-lg font-semibold">Staff with access</h2>
+        {(data?.staff || []).length === 0 ? <p className="text-sm text-muted">No staff accounts are assigned.</p> : null}
+        {(data?.staff || []).map((staff) => (
+          <div key={staff.user_id} className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-3 text-sm">
+            <button type="button" className="min-w-0 text-left" onClick={() => void openPerson(staff.email, staff.role_id)}>
+              <span className="block font-semibold">{staff.name}</span>
+              <span className="block break-all text-xs text-muted">{staff.email} · {staff.role_name}</span>
+              <span className="mt-1 flex flex-wrap gap-2 text-[11px]">
+                <span className={staff.active ? "font-bold text-ok" : "font-bold text-danger"}>{staff.active ? "ACTIVE" : "PAUSED"}</span>
+                <span className={staff.totp_enabled ? "text-ok" : "text-amber-600 dark:text-amber-400"}>{staff.totp_enabled ? "2FA enrolled" : "2FA not set up"}</span>
+                {staff.must_change_password ? <span className="font-semibold text-amber-600 dark:text-amber-400">Temporary password active</span> : null}
+              </span>
             </button>
-            <span className="flex gap-3">
-              <button
-                type="button"
-                className="font-semibold text-primary"
-                onClick={() => void rpc("sh_admin_set_staff", { p_user_id: s.user_id, p_active: !s.active }).then(load).catch((err) => toast(err.message))}
-              >
-                {s.active ? "Pause" : "Restore"}
-              </button>
-              {superAdmin ? (
-                <button
-                  type="button"
-                  className="font-semibold text-primary"
-                  onClick={() => void rpc("sh_admin_reset_totp", { p_user_id: s.user_id }).then(() => toast("Authenticator reset")).catch((err) => toast(err.message))}
-                >
-                  Reset 2FA
+            {superAdmin ? (
+              <div className="flex flex-wrap gap-3">
+                <button type="button" className="font-semibold text-primary" onClick={() => void rpc("sh_admin_set_staff", { p_user_id: staff.user_id, p_active: !staff.active }).then(load).catch((error) => toast(error.message))}>
+                  {staff.active ? "Pause" : "Restore"}
                 </button>
-              ) : null}
-            </span>
+                <button type="button" className="font-semibold text-primary" onClick={() => void resetAuthenticator(staff.user_id)}>Reset 2FA</button>
+                <button type="button" className="font-semibold text-danger" onClick={() => void revokeStaff(staff.email)}>Revoke</button>
+              </div>
+            ) : null}
           </div>
         ))}
-      </div>
-      <div className="grid gap-1 text-sm">
-        <h2 className="text-lg font-semibold">People with access</h2>
-        {(data?.invites || []).length === 0 && (data?.staff || []).length === 0 ? (
-          <p className="text-muted">No one yet.</p>
-        ) : null}
-        {(data?.invites || []).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="border-b border-border py-2 text-left text-muted"
-              onClick={() => void openPerson(item.email)}
-            >
-              {item.email} · {item.role_name} · {item.accepted ? "accepted" : "waiting"} · {when(item.created_at)}
+      </section>
+
+      <section className="grid gap-2 border-t border-border pt-5">
+        <h2 className="text-lg font-semibold">Invitations</h2>
+        {(data?.invites || []).filter((item) => !item.accepted).length === 0 ? <p className="text-sm text-muted">No pending invitations.</p> : null}
+        {(data?.invites || []).filter((item) => !item.accepted).map((inviteRow) => (
+          <div key={inviteRow.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-2 text-sm">
+            <button type="button" className="text-left" onClick={() => void openPerson(inviteRow.email)}>
+              <span className="font-semibold">{inviteRow.email}</span>
+              <span className="block text-xs text-muted">{inviteRow.role_name} · created {when(inviteRow.created_at)}</span>
             </button>
+            {superAdmin ? <button type="button" className="text-sm font-semibold text-danger" onClick={() => void cancelInvite(inviteRow.id)}>Cancel invitation</button> : null}
+          </div>
         ))}
-      </div>
+      </section>
+
       {picked ? (
-        <div className="grid gap-3 border-t border-border pt-4 text-sm">
-          <h2 className="text-lg font-semibold">{picked}</h2>
+        <section className="grid gap-3 border-t border-border pt-5 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">{picked}</h2>
+            <button type="button" className="text-sm text-muted" onClick={() => {setPicked(null);setRotatedCode("");}}>Close staff record</button>
+          </div>
+
           {superAdmin ? (
-          <form className="grid max-w-md gap-2" onSubmit={saveAccess}>
-            <select
-              required
-              value={editRole}
-              onChange={(e) => setEditRole(Number(e.target.value))}
-              className="rounded-xl border border-border bg-bg px-3 py-2 text-sm"
-            >
-              <option value="">Role</option>
-              {(data?.roles || []).map((r) => (
-                <option key={r.id} value={r.id}>{r.name}</option>
-              ))}
-            </select>
-            <p className="text-xs text-muted">Existing passwords cannot be viewed because only one-way password hashes are stored. Set a new password here to reissue access; this action requires verified super-admin 2FA.</p>
-            <div className="flex gap-2">
-              <input
-                type={showEditPassword ? "text" : "password"}
-                value={editPassword}
-                onChange={(e) => setEditPassword(e.target.value)}
-                placeholder="New password, blank keeps current"
-                autoComplete="new-password"
-                className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2 text-sm"
-              />
-              <button type="button" className="rounded-lg border border-border px-3 text-xs" onClick={() => setShowEditPassword((v) => !v)}>{showEditPassword ? "Hide" : "Show"}</button>
-            </div>
-            <button type="button" className="w-fit text-xs font-semibold text-primary" onClick={() => generatePassword("edit")}>Generate replacement password</button>
-            <div className="flex flex-wrap gap-4">
-              <button type="submit" className="font-semibold text-primary">Save access</button>
-              <button type="button" className="font-semibold text-danger" onClick={() => void removePerson(picked)}>
-                Revoke staff access
-              </button>
-              <p className="basis-full text-xs text-muted">Revoking access disables their admin assignment and removes the invite. The member account and its financial/clinical history are retained.</p>
-            </div>
-          </form>
+            <form className="grid max-w-lg gap-2" onSubmit={(event) => void saveAccess(event)}>
+              <label className="grid gap-1 text-xs text-muted">
+                Assign or change role
+                <select required value={editRole} onChange={(event) => setEditRole(event.target.value ? Number(event.target.value) : "")} className="rounded-xl border border-border bg-bg px-3 py-2 text-sm text-fg">
+                  <option value="">Choose role</option>
+                  {(data?.roles || []).map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+                </select>
+              </label>
+              <button type="submit" disabled={editRole === ""} className="w-fit rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg disabled:opacity-50">Save staff role</button>
+            </form>
           ) : null}
-          <h3 className="font-semibold">What they did</h3>
-          {sheet.length === 0 ? <p className="text-muted">No desk actions under this email yet.</p> : null}
-          {sheet.map((row, i) => (
-            <p key={`${row.at}-${i}`} className="text-muted">
-              {when(row.at)} · {row.action} · {row.details}
-            </p>
-          ))}
-        </div>
+
+          {superAdmin ? (
+            <form className="grid max-w-lg gap-2 border-t border-border pt-4" onSubmit={(event) => void rotateAccessCode(event)}>
+              <div>
+                <h3 className="font-semibold">Rotate temporary access code</h3>
+                <p className="mt-1 text-xs leading-relaxed text-muted">Enter your current authenticator code. A new temporary password is created and shown once. The staff member must replace it at /admin before their next 2FA check.</p>
+              </div>
+              <label className="grid gap-1 text-xs text-muted">
+                Super admin 2FA code
+                <input inputMode="numeric" autoComplete="one-time-code" value={totpCode} onChange={(event) => setTotpCode(event.target.value.replace(/\D/g,"").slice(0,6))} className="rounded-xl border border-border bg-bg px-3 py-2.5 font-mono tracking-[0.3em] text-sm text-fg" />
+              </label>
+              <button type="submit" disabled={rotating || totpCode.length!==6} className="w-fit rounded-full border border-border px-4 py-2 text-sm font-semibold disabled:opacity-50">{rotating ? "Verifying" : "Generate temporary code"}</button>
+              {rotatedCode ? (
+                <div className="grid gap-2 rounded-xl border border-border p-3">
+                  <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">Shown once · share securely with this staff member</p>
+                  <p className="break-all font-mono text-sm font-semibold">{rotatedCode}</p>
+                  <button type="button" className="w-fit text-xs font-semibold text-primary" onClick={() => {
+                    void navigator.clipboard.writeText(rotatedCode).then(() => toast("Temporary code copied")).catch(() => toast("Select and copy the displayed code."));
+                  }}>Copy temporary code</button>
+                </div>
+              ) : null}
+              <button type="button" className="w-fit text-xs font-semibold text-danger" onClick={() => void revokeStaff(picked)}>Revoke staff access</button>
+              <p className="text-xs text-muted">Revoking staff access does not delete the member account, wallet, transactions or clinical history.</p>
+            </form>
+          ) : null}
+
+          <div className="grid gap-1 border-t border-border pt-3">
+            <h3 className="font-semibold">Staff audit history</h3>
+            {sheet.length===0 ? <p className="text-xs text-muted">No recorded desk actions for this staff email.</p> : null}
+            {sheet.map((row,index) => <p key={`${row.at}-${index}`} className="text-xs text-muted">{when(row.at)} · {row.action} · {row.details}</p>)}
+          </div>
+        </section>
       ) : null}
     </section>
   );
@@ -2360,62 +2282,73 @@ function LogoPane() {
 
   useEffect(() => {
     rpc<{ logo_url: string | null }>("sh_public_brand")
-      .then((d) => setUrl(d?.logo_url || null))
+      .then((data) => setUrl(data?.logo_url || null))
       .catch(() => undefined);
   }, []);
 
   async function upload(file: File) {
     const supabase = createClient();
-    if (!supabase) return;
-
-    const extensions: Record<string, string> = {
-      "image/jpeg": "jpg",
-      "image/png": "png",
-      "image/webp": "webp",
-      "image/svg+xml": "svg",
-      "image/avif": "avif",
-    };
-    const acceptedExtensions = new Set(["jpg", "jpeg", "png", "webp", "svg", "avif"]);
-    const extension = file.name.split(".").pop()?.toLowerCase() || "";
-    const contentType = extensions[file.type] || (
-      extension === "jpg" || extension === "jpeg" ? "image/jpeg" :
-      extension === "png" ? "image/png" :
-      extension === "webp" ? "image/webp" :
-      extension === "svg" ? "image/svg+xml" :
-      extension === "avif" ? "image/avif" : ""
-    );
-
-    if (!contentType || !acceptedExtensions.has(extension || extensions[file.type] || "")) {
-      toast("Use a JPG, PNG, WebP, SVG or AVIF logo.");
+    if (!supabase) {
+      toast("Storage is not connected on this deploy.");
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
+
+    const extension = file.name.split(".").pop()?.toLowerCase() || "";
+    const mimeByExtension: Record<string,string> = {
+      png: "image/png",
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      webp: "image/webp",
+      avif: "image/avif",
+      svg: "image/svg+xml",
+    };
+    const accepted = new Set(Object.values(mimeByExtension));
+    const mime = mimeByExtension[extension] || (file.type === "image/jpg" ? "image/jpeg" : file.type.toLowerCase());
+    if (!accepted.has(mime)) {
+      toast("Unsupported logo. Use PNG, JPEG/JPG, WebP, AVIF or SVG.");
+      return;
+    }
+    if (file.size > 5_000_000) {
       toast("Logo must be 5 MB or smaller.");
       return;
     }
 
-    setUploading(true);
-    const safeExtension = extensions[contentType] || "jpg";
-    const path = `logo/official-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExtension}`;
-    const { error } = await supabase.storage.from("branding").upload(path, file, {
-      upsert: false,
-      contentType,
-      cacheControl: "3600",
-    });
-
-    if (error) {
-      setUploading(false);
-      toast(error.message);
-      return;
+    if (mime === "image/svg+xml") {
+      const source = await file.text();
+      if (/<script|<foreignObject|on[a-z]+\\s*=|javascript:/i.test(source)) {
+        toast("This SVG contains active content. Export a clean SVG or upload a PNG.");
+        return;
+      }
     }
 
-    const { data } = supabase.storage.from("branding").getPublicUrl(path);
+    setUploading(true);
+    const extensionByMime: Record<string,string> = {
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/avif": "avif",
+      "image/svg+xml": "svg",
+    };
+    const safeExtension = mimeByExtension[extension] ? extension : extensionByMime[mime];
+    const path = `logo/official-${Date.now()}.${safeExtension}`;
     try {
-      await rpc("sh_admin_set_logo", { p_url: data.publicUrl });
+      const { error } = await supabase.storage.from("branding").upload(path,file,{
+        upsert: false,
+        contentType: mime,
+        cacheControl: "3600",
+      });
+      if (error) {
+        const message = error.message.toLowerCase().includes("mime")
+          ? "Storage rejected this image type. Reload the page and try a JPEG, PNG, WebP, AVIF or SVG file."
+          : error.message;
+        throw new Error(message);
+      }
+      const { data } = supabase.storage.from("branding").getPublicUrl(path);
+      await rpc("sh_admin_set_logo",{p_url:data.publicUrl});
       setUrl(data.publicUrl);
-      toast("Logo saved. It will appear on the public site.");
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "The file uploaded but the logo could not be saved.");
+      toast("Official logo uploaded and saved.");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not upload the logo");
     } finally {
       setUploading(false);
     }
@@ -2426,7 +2359,7 @@ function LogoPane() {
       <div>
         <h1 className="text-3xl">Logo</h1>
         <p className="mt-2 text-sm text-muted">
-          Upload the official company mark. JPG, PNG, WebP, SVG and AVIF are supported, up to 5 MB.
+          Upload the official hospital or Sure Health mark. PNG, JPEG/JPG, WebP, AVIF and SVG are supported, up to 5 MB.
         </p>
       </div>
       {url ? (
@@ -2434,34 +2367,34 @@ function LogoPane() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={url} alt="Current hospital logo" className="size-24 rounded-xl border border-border bg-white p-2 object-contain" />
           <div className="min-w-0">
-            <p className="font-semibold">Current logo</p>
-            <p className="text-xs text-muted">Used across the public site and member desk.</p>
+            <p className="font-semibold">Current public logo</p>
+            <p className="mt-1 break-all text-xs text-muted">{url}</p>
           </div>
         </div>
       ) : (
-        <p className="text-sm text-muted">No logo yet. The site still shows the SH mark.</p>
+        <p className="text-sm text-muted">No custom logo yet. The public site is using the SH mark.</p>
       )}
       <label className="grid gap-2 text-sm">
-        <span className="font-semibold">{uploading ? "Uploading logo…" : "Choose official logo"}</span>
+        <span className="font-medium">Choose official logo file</span>
         <input
           type="file"
-          accept=".jpg,.jpeg,.png,.webp,.svg,.avif,image/jpeg,image/png,image/webp,image/svg+xml,image/avif"
+          accept=".png,.jpg,.jpeg,.webp,.avif,.svg,image/png,image/jpeg,image/webp,image/avif,image/svg+xml"
           disabled={uploading}
-          className="max-w-full rounded-lg border border-border bg-bg p-2 text-xs text-muted file:mr-3 file:rounded-lg file:border file:border-border file:bg-card file:px-3 file:py-2 file:text-sm file:font-semibold file:text-fg"
-          onChange={(e) => {
-            const file = e.currentTarget.files?.[0];
-            e.currentTarget.value = "";
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
             if (file) void upload(file);
           }}
+          className="max-w-full text-xs text-muted file:mr-3 file:rounded-lg file:border file:border-border file:bg-bg file:px-3 file:py-2 file:text-sm file:font-semibold file:text-fg"
         />
       </label>
-      {uploading ? <HeartbeatLoader label="Saving the official logo" /> : null}
+      {uploading ? <HeartbeatLoader label="Uploading the official logo" /> : null}
       {url ? (
         <button
           type="button"
-          disabled={uploading}
           className="w-fit text-sm font-semibold text-danger disabled:opacity-50"
-          onClick={() => void rpc("sh_admin_set_logo", { p_url: "" }).then(() => { setUrl(null); toast("Logo cleared"); }).catch((err) => toast(err.message))}
+          disabled={uploading}
+          onClick={() => void rpc("sh_admin_set_logo",{p_url:""}).then(() => {setUrl(null);toast("Custom logo removed");}).catch((error) => toast(error.message))}
         >
           Remove logo
         </button>
