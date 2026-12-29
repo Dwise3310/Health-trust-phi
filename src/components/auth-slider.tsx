@@ -36,7 +36,7 @@ export function AuthSlider() {
   const [termsOk, setTermsOk] = useState(false);
   const [emailVerified, setEmailVerified] = useState(false);
   const [otpOpen, setOtpOpen] = useState(false);
-  const [demoCode, setDemoCode] = useState("5665");
+  const [signupOtpRequested, setSignupOtpRequested] = useState(false);
   const [referredBy, setReferredBy] = useState("");
 
   const [resetEmail, setResetEmail] = useState("");
@@ -101,22 +101,36 @@ export function AuthSlider() {
       toast("Enter a valid email first");
       return null;
     }
+    if (!fullName || !upPassword || upPassword !== confirm) {
+      toast("Enter your name and matching password before requesting the verification code.");
+      return null;
+    }
     if (!supabase) {
-      const code = String(Math.floor(1000 + Math.random() * 9000));
-      setDemoCode(code);
-      toast(`Verification code sent. Demo code is ${code} until mail is live.`);
-      return `Demo code ${code}`;
+      toast("Email verification is unavailable right now. Please try again.");
+      return null;
     }
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: { shouldCreateUser: true },
-    });
-    if (error) {
-      toast(error.message);
-      return error.message;
+    const origin = process.env.NEXT_PUBLIC_SITE_URL || window.location.origin;
+    const options = {
+      data: { full_name: fullName, phone, referred_by: referredBy.trim() },
+      emailRedirectTo: `${origin}/auth/callback`,
+    };
+    const result = signupOtpRequested
+      ? await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: options.emailRedirectTo } })
+      : await supabase.auth.signUp({ email, password: upPassword, options });
+    if (result.error) {
+      toast(result.error.message);
+      return result.error.message;
     }
-    toast("Code sent. Check your inbox.");
-    return "Code sent. Check your inbox.";
+    if (!signupOtpRequested && result.data.user && result.data.user.identities?.length === 0) {
+      const resent = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: options.emailRedirectTo } });
+      if (resent.error) {
+        toast("This email may already be registered. Sign in or use password recovery.");
+        return resent.error.message;
+      }
+    }
+    setSignupOtpRequested(true);
+    toast("Verification code sent. Check your inbox.");
+    return "Verification code sent. Check your inbox.";
   }
 
   async function verifyCode(code: string) {
@@ -124,7 +138,7 @@ export function AuthSlider() {
     const { error } = await supabase.auth.verifyOtp({
       email: upEmail.trim(),
       token: code,
-      type: "email",
+      type: "signup",
     });
     if (error) {
       toast(error.message);
@@ -162,30 +176,20 @@ export function AuthSlider() {
       toast("Could not create the account right now. Try again in a moment.");
       return;
     }
-    const origin = process.env.NEXT_PUBLIC_SITE_URL || window.location.origin;
-    const { error } = await supabase.auth.signUp({
-      email: upEmail,
+    const { error } = await supabase.auth.updateUser({
       password: upPassword,
-      options: {
-        data: { full_name: fullName, phone, referred_by: referredBy.trim() },
-        emailRedirectTo: `${origin}/auth/callback`,
-      },
+      data: { full_name: fullName, phone, referred_by: referredBy.trim() },
     });
-    if (error && !error.message.toLowerCase().includes("already")) {
+    if (error) {
       stop();
       toast(error.message);
       return;
-    }
-    if (supabase) {
-      await supabase.auth.updateUser({
-        password: upPassword,
-        data: { full_name: fullName, phone, referred_by: referredBy.trim() },
-      });
     }
     stop();
     toast("Account created. You can sign in now.");
     setPanel("in");
     setInEmail(upEmail);
+    setSignupOtpRequested(false);
   }
 
   async function sendReset(e: React.FormEvent) {
@@ -335,6 +339,7 @@ export function AuthSlider() {
                 onChange={(e) => {
                   setUpEmail(e.target.value);
                   setEmailVerified(false);
+                  setSignupOtpRequested(false);
                 }}
                 autoComplete="email"
                 className={`pr-24 ${emailVerified ? "border-[var(--ok)]" : ""}`}
