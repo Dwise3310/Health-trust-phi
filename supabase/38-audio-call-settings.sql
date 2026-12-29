@@ -240,3 +240,25 @@ $function$;
 
 revoke all on function public.sh_book_visit(text,integer,timestamptz,text,numeric) from public,anon;
 grant execute on function public.sh_book_visit(text,integer,timestamptz,text,numeric) to authenticated;
+
+
+-- Public, read-only price disclosure for the fees page. No operational controls exposed.
+create or replace function public.sh_call_public_rates()
+returns json
+language sql
+stable
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+  select json_build_object(
+    'prime',s.prime_health_per_minute,
+    'plus',s.plus_health_per_minute,
+    'base',s.base_health_per_minute,
+    'unsubscribed',s.unsubscribed_health_per_minute
+  )
+  from public.call_system_settings s
+  where s.id=1;
+$function$;
+
+revoke all on function public.sh_call_public_rates() from public;
+grant execute on function public.sh_call_public_rates() to anon, authenticated;
