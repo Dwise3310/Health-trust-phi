@@ -27,6 +27,8 @@ export function DailyCallRoom() {
   const [username, setUsername] = useState("");
   const [inviting, setInviting] = useState(false);
   const [ended, setEnded] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const joinedRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,7 +53,8 @@ export function DailyCallRoom() {
             script!.onerror = () => reject(new Error("The audio call interface could not load."));
           });
         }
-        if (cancelled || !mountRef.current || !window.DailyIframe) return;
+        if (cancelled) return;
+        if (!mountRef.current || !window.DailyIframe) throw new Error("Daily audio interface did not initialize. Check the network or content blocker and retry.");
         const frame = window.DailyIframe.createFrame(mountRef.current, {
           showLeaveButton: true, showFullscreenButton: true,
           iframeStyle: { width: "100%", height: "100%", border: "0", borderRadius: "16px" },
@@ -59,6 +62,8 @@ export function DailyCallRoom() {
         });
         callRef.current = frame;
         frame.on("joined-meeting", () => {
+          joinedRef.current = true;
+          setJoinError(null);
           setJoining(false); setLoading(false);
           void fetch("/api/calls/confirm-join", {
             method: "POST", headers: { "Content-Type": "application/json" },
@@ -72,6 +77,8 @@ export function DailyCallRoom() {
           });
         });
         frame.on("left-meeting", () => {
+          if (!joinedRef.current) return;
+          joinedRef.current = false;
           void fetch("/api/calls/leave", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ callId: params.callId }),
@@ -79,16 +86,22 @@ export function DailyCallRoom() {
           setEnded(true);
         });
         frame.on("error", (event) => {
-          const detail = event as { errorMsg?: string };
-          if (detail?.errorMsg) toast(detail.errorMsg);
+          const detail = event as { errorMsg?: string; message?: string; type?: string };
+          const message = detail?.errorMsg || detail?.message || detail?.type || "Daily reported an audio connection error.";
+          setJoinError(message);
+          setLoading(false); setJoining(false);
+          toast(message);
         });
         setJoining(true);
         await frame.join({ url: credentials.roomUrl, token: credentials.token });
         if (!cancelled) setLoading(false);
       } catch (error) {
         if (!cancelled) {
-          setLoading(false); setJoining(false);
-          toast(error instanceof Error ? error.message : "Could not open the audio call.");
+          const detail = error as { message?: string; errorMsg?: string; info?: string; error?: string };
+          const message = error instanceof Error ? error.message : detail?.errorMsg || detail?.message || detail?.info || detail?.error || (typeof error === "string" ? error : JSON.stringify(error));
+          const readable = message && message !== "{}" ? message : "Daily rejected the connection without returning an error message. Check microphone permission and retry.";
+          setLoading(false); setJoining(false); setJoinError(readable);
+          toast(readable);
         }
       }
     }
@@ -146,6 +159,14 @@ export function DailyCallRoom() {
             <div className="absolute inset-0 grid place-content-center gap-3 bg-[#101c19] text-center text-white">
               <LoaderCircle className="mx-auto animate-spin" size={26} />
               <p className="text-sm">{joining ? "Connecting your microphone…" : "Preparing secure audio room…"}</p>
+            </div>
+          ) : null}
+          {joinError && !ended ? (
+            <div className="absolute inset-0 z-10 grid content-center justify-items-center gap-3 bg-[#101c19] px-6 text-center text-white">
+              <PhoneOff size={30} />
+              <h2 className="text-xl font-semibold">Could not connect to the audio call</h2>
+              <p className="max-w-md break-words text-sm text-white/75">{joinError}</p>
+              <button type="button" onClick={() => window.location.reload()} className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-[#101c19]">Retry connection</button>
             </div>
           ) : null}
           {ended ? (
