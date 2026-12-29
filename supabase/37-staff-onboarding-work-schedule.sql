@@ -1072,8 +1072,8 @@ begin
   if not public.sh_admin_is_super() or not public.sh_admin_verified() then
     raise exception 'Only a verified super admin can rotate staff access';
   end if;
-  if not public.sh_admin_check_code(p_totp) then
-    raise exception 'Authenticator code is incorrect or temporarily locked.';
+  if not public.sh_admin_check_code_limited(p_totp) then
+    return json_build_object('ok',false,'error','Authenticator code is incorrect or temporarily locked. Five failed attempts trigger a 15-minute lock.');
   end if;
 
   select u.id into target
