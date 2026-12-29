@@ -77,11 +77,6 @@ export const REFERRAL_PERCENT: Record<TierId, Record<TierId, number>> = {
 export const CARD_PRICE_HEALTH = 50;
 export const VIP_CARD_PRICE_HEALTH = 90;
 
-export const CALL_PRICES = [
-  { minutes: 25, health: 50 },
-  { minutes: 60, health: 110 },
-];
-
 export const PHYSICAL_PRICES = [
   { minutes: 30, health: 40 },
   { minutes: 60, health: 80 },
