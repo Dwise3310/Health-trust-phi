@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Activity, ArrowLeft, Clock3, LoaderCircle, Mic, MicOff, Phone, PhoneOff, ShieldCheck, UserPlus, Users, Wallet } from "lucide-react";
+import { ArrowLeft, Clock3, LoaderCircle, Mic, MicOff, Phone, PhoneOff, ShieldCheck, UserPlus, Users } from "lucide-react";
 import { useToast } from "@/components/toast";
 import { StaffCallControls } from "@/components/calls/staff-call-controls";
 
