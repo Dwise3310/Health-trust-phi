@@ -119,6 +119,7 @@ export function DailyCallRoom() {
       callRef.current = frame;
       frame.on("joined-meeting", () => {
         joinedRef.current = true; setConnected(true); setJoining(false); setJoinError(null);
+        try { setRemoteCount(Object.values(frame.participants()).filter(person => !person.local).length); } catch { setRemoteCount(0); }
         void fetch("/api/calls/confirm-join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId, fundingSource: source }) })
           .then(async result => { if (!result.ok) { const data = await result.json(); throw new Error(data.error || "Call connection could not be verified."); } })
           .catch(async error => { toast(error instanceof Error ? error.message : "Could not verify call."); await frame.leave().catch(() => undefined); });
@@ -200,7 +201,7 @@ export function DailyCallRoom() {
             SH
           </div>
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-300">Sure Health consultation</p>
-          <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{connected ? "In consultation" : joining ? "Connecting…" : status.is_staff ? "Joining the consultation" : "Your clinician is waiting"}</h1>
+          <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{connected ? (remoteCount > 0 ? "In consultation" : "Waiting for participant") : joining ? "Connecting…" : status.is_staff ? "Joining the consultation" : "Your clinician is waiting"}</h1>
           <p className="mt-2 inline-flex items-center gap-2 text-sm text-white/65"><Users size={15} />{connected ? (remoteCount > 0 ? "Connected with " + remoteCount + " other participant(s)" : "You are connected") : "Private audio room"}</p>
           {connected ? <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             {!status.is_staff && status.unlimited ? <div className="min-w-44 rounded-2xl border border-emerald-200/20 bg-emerald-200/10 px-5 py-4 text-left">
