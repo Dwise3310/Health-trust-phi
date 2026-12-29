@@ -167,7 +167,6 @@ export function DailyCallRoom() {
           audio = document.createElement("audio");
           audio.dataset.session = key;
           audio.autoplay = true;
-          audio.playsInline = true;
           audio.setAttribute("aria-label", "Clinician audio");
           remoteAudioRef.current.appendChild(audio);
         }
