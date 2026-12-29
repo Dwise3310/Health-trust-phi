@@ -53,6 +53,7 @@ export default function AppointmentsPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [cards, setCards] = useState<Card[]>([]);
   const [busy, setBusy] = useState(false);
+  const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [audioOptions, setAudioOptions] = useState({ duration_presets: [25, 30, 45, 60], custom_duration_min: 5, custom_duration_max: 240 });
 
   const audioDurations = audioOptions.duration_presets.map((minutes) => ({ minutes, health: 0 }));
@@ -140,6 +141,19 @@ export default function AppointmentsPage() {
     setNote("");
     setWhen("");
     void load(uid);
+  }
+
+  async function cancelVisit(booking: Booking) {
+    if (booking.status !== "open" || cancellingId !== null) return;
+    if (!window.confirm("Cancel this visit request? Only unconfirmed visits can be cancelled.")) return;
+    const supabase = createClient();
+    if (!supabase) return;
+    setCancellingId(booking.id);
+    const { error } = await supabase.rpc("sh_cancel_visit", { p_appointment_id: booking.id });
+    setCancellingId(null);
+    if (error) { toast(error.message); return; }
+    toast("Visit request cancelled.");
+    if (uid) void load(uid);
   }
 
   async function buy(type: "normal" | "vip") {
@@ -303,7 +317,7 @@ export default function AppointmentsPage() {
 
       <section className="grid gap-3">
         <h2 className="text-lg">Your visits</h2>
-        <p className="text-sm text-muted">Waiting means the desk has not confirmed the time yet. Confirmed means reception has accepted it.</p>
+        <p className="text-sm text-muted">Waiting means reception has not confirmed the request yet. You can cancel a waiting request. Confirmed visits cannot be cancelled from the member dashboard.</p>
         {bookings.length === 0 ? (
           <p className="text-sm text-muted">No visits yet. Your bookings will appear here.</p>
         ) : (
@@ -318,7 +332,14 @@ export default function AppointmentsPage() {
                   <p className="mt-1 text-sm text-muted">{formatWhen(b.scheduled_at)}</p>
                   <p className="mt-1 text-sm tabular-nums">{formatHealth(Number(b.health_cost))}</p>
                 </div>
-                <StatusChip label={VISIT_LABEL[b.status] || b.status} tone={statusTone(b.status)} />
+                <div className="flex items-center gap-3">
+                  <StatusChip label={VISIT_LABEL[b.status] || b.status} tone={statusTone(b.status)} />
+                  {b.status === "open" ? (
+                    <ActionButton type="button" variant="secondary" disabled={cancellingId === b.id} onClick={() => void cancelVisit(b)}>
+                      {cancellingId === b.id ? "Cancelling…" : "Cancel request"}
+                    </ActionButton>
+                  ) : null}
+                </div>
               </li>
             ))}
           </ul>
