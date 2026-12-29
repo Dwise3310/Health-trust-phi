@@ -40,7 +40,7 @@ export function CallInbox() {
     }
     setCalls(nextCalls);
     hasLoaded.current = true;
-  }, []);
+  }, [toast]);
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => void load(), 2500);
