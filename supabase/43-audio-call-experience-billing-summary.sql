@@ -68,6 +68,7 @@ begin
  result:=public.sh_call_apply_daily_event('participant.joined:'||p_session_id,'participant.joined',
    p_room_name,auth.uid(),p_session_id,null);
  if is_staff then
+   update public.audio_calls set status='active',started_at=now() where id=p_call_id and status='ready';
    select a.user_id into booked_member from public.audio_calls c join public.appointments a on a.id=c.appointment_id
    where c.id=p_call_id and c.status in ('ready','active');
    if booked_member is not null then
@@ -227,3 +228,8 @@ revoke all on function public.sh_call_summary(uuid) from public,anon;
 grant execute on function public.sh_call_join_authorize_v2(uuid,text) to authenticated;
 grant execute on function public.sh_call_member_status(uuid) to authenticated;
 grant execute on function public.sh_call_summary(uuid) to authenticated;
+
+update public.notification_event_settings
+set in_app_enabled=true,browser_enabled=true
+where event_key='audio_call.ended';
+
