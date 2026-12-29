@@ -1,8 +1,8 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { LoaderCircle, Phone, PhoneOff, UserPlus } from "lucide-react";
+import { Activity, ArrowLeft, Clock3, LoaderCircle, Mic, MicOff, Phone, PhoneOff, ShieldCheck, UserPlus, Users, Wallet } from "lucide-react";
 import { useToast } from "@/components/toast";
 import { StaffCallControls } from "@/components/calls/staff-call-controls";
 
@@ -10,10 +10,25 @@ type DailyCall = {
   join(options: { url: string; token: string }): Promise<void>;
   leave(): Promise<void>;
   destroy(): void;
+  setLocalAudio(enabled: boolean): Promise<void>;
+  participants(): Record<string, { user_name?: string; local?: boolean; audio?: boolean }>;
   on(event: string, callback: (event?: unknown) => void): void;
 };
 type DailyFactory = { createFrame(container: HTMLElement, options: Record<string, unknown>): DailyCall };
+type CallStatus = {
+  status: string; is_staff: boolean; participant_status: string; funding_source: string;
+  duration_min: number; unlimited: boolean; started_at: string | null; ended_at: string | null;
+  health_charged: number; quota_charged: number; billable_seconds: number;
+  health_balance: number; quota_remaining: number;
+};
 declare global { interface Window { DailyIframe?: DailyFactory } }
+
+const money = (value: number) => Number(value || 0).toFixed(2);
+const quota = (value: number) => Number(value || 0).toFixed(3);
+const clock = (seconds: number) => {
+  const safe = Math.max(0, Math.floor(seconds));
+  return [Math.floor(safe / 3600), Math.floor((safe % 3600) / 60), safe % 60].map(v => String(v).padStart(2, "0")).join(":");
+};
 
 export function DailyCallRoom() {
   const params = useParams<{ callId: string }>();
@@ -21,182 +36,202 @@ export function DailyCallRoom() {
   const { toast } = useToast();
   const mountRef = useRef<HTMLDivElement>(null);
   const callRef = useRef<DailyCall | null>(null);
-  const [loading, setLoading] = useState(true);
+  const joinedRef = useRef(false);
+  const endingRef = useRef(false);
+  const [status, setStatus] = useState<CallStatus | null>(null);
+  const [funding, setFunding] = useState<"health" | "care_quota">("health");
   const [joining, setJoining] = useState(false);
-  const [isOwner, setIsOwner] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [remoteCount, setRemoteCount] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+  const [joinError, setJoinError] = useState<string | null>(null);
   const [username, setUsername] = useState("");
   const [inviting, setInviting] = useState(false);
-  const [ended, setEnded] = useState(false);
-  const [joinError, setJoinError] = useState<string | null>(null);
-  const joinedRef = useRef(false);
+  const [ending, setEnding] = useState(false);
+
+  const loadStatus = useCallback(async () => {
+    const response = await fetch("/api/calls/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId }), cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not load call status.");
+    setStatus(data as CallStatus);
+    if (data.status === "ended" && !endingRef.current) {
+      endingRef.current = true;
+      if (callRef.current) await callRef.current.leave().catch(() => undefined);
+      router.replace("/calls/" + params.callId + "/summary");
+    }
+  }, [params.callId, router]);
 
   useEffect(() => {
-    let cancelled = false;
-    let script: HTMLScriptElement | null = null;
-    async function boot() {
-      try {
-        const response = await fetch("/api/calls/join", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ callId: params.callId }),
-        });
-        const credentials = await response.json();
-        if (!response.ok) throw new Error(credentials.error || "Could not join this call.");
-        if (cancelled) return;
-        setIsOwner(Boolean(credentials.isOwner));
-        if (!window.DailyIframe) {
-          script = document.createElement("script");
-          script.src = "https://unpkg.com/@daily-co/daily-js@0.89.1/dist/daily.js";
-          script.async = true;
-          document.head.appendChild(script);
-          await new Promise<void>((resolve, reject) => {
-            script!.onload = () => resolve();
-            script!.onerror = () => reject(new Error("The audio call interface could not load."));
-          });
-        }
-        if (cancelled) return;
-        if (!mountRef.current || !window.DailyIframe) throw new Error("Daily audio interface did not initialize. Check the network or content blocker and retry.");
-        const frame = window.DailyIframe.createFrame(mountRef.current, {
-          showLeaveButton: true, showFullscreenButton: true,
-          iframeStyle: { width: "100%", height: "100%", border: "0", borderRadius: "16px" },
-          theme: { colors: { accent: "#176b55", accentText: "#ffffff", background: "#101c19", baseText: "#f2f6f4" } },
-        });
-        callRef.current = frame;
-        frame.on("joined-meeting", () => {
-          joinedRef.current = true;
-          setJoinError(null);
-          setJoining(false); setLoading(false);
-          void fetch("/api/calls/confirm-join", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ callId: params.callId }),
-          }).then(async (result) => {
-            if (!result.ok) {
-              const data = await result.json();
-              toast(data.error || "Your connection could not be verified for billing.");
-              await callRef.current?.leave();
-            }
-          });
-        });
-        frame.on("left-meeting", () => {
-          if (!joinedRef.current) return;
-          joinedRef.current = false;
-          void fetch("/api/calls/leave", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ callId: params.callId }),
-          });
-          setEnded(true);
-        });
-        frame.on("error", (event) => {
-          const detail = event as { errorMsg?: string; message?: string; type?: string };
-          const message = detail?.errorMsg || detail?.message || detail?.type || "Daily reported an audio connection error.";
-          setJoinError(message);
-          setLoading(false); setJoining(false);
-          toast(message);
-        });
-        setJoining(true);
-        await Promise.race([
-          frame.join({ url: credentials.roomUrl, token: credentials.token }),
-          new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("The audio connection timed out. Check your network and microphone permission, then retry.")), 30000)),
-        ]);
-        if (!cancelled && !joinedRef.current) {
-          setLoading(false);
-          setJoining(false);
-          setJoinError("Daily did not confirm that you entered the room. Check your network and microphone permission, then retry.");
-        }
-      } catch (error) {
-        if (!cancelled) {
-          const detail = error as { message?: string; errorMsg?: string; info?: string; error?: string };
-          const message = error instanceof Error ? error.message : detail?.errorMsg || detail?.message || detail?.info || detail?.error || (typeof error === "string" ? error : JSON.stringify(error));
-          const readable = message && message !== "{}" ? message : "Daily rejected the connection without returning an error message. Check microphone permission and retry.";
-          setLoading(false); setJoining(false); setJoinError(readable);
-          void callRef.current?.leave().catch(() => undefined);
-          toast(readable);
-        }
-      }
-    }
-    void boot();
-    return () => {
-      cancelled = true;
-      if (callRef.current) {
-        void callRef.current.leave().catch(() => undefined);
-        callRef.current.destroy(); callRef.current = null;
-      }
-      script?.remove();
-    };
-  }, [params.callId, toast]);
+    let active = true;
+    void loadStatus().catch(error => { if (active) setJoinError(error instanceof Error ? error.message : "Call status unavailable."); });
+    const timer = window.setInterval(() => { void loadStatus().catch(() => undefined); }, 2500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [loadStatus]);
 
-  async function invite(event: FormEvent) {
-    event.preventDefault();
-    if (!username.trim()) return;
-    setInviting(true);
+  useEffect(() => {
+    if (!status?.started_at) return;
+    const update = () => setElapsed(Math.max(0, Math.floor((Date.now() - new Date(status.started_at!).getTime()) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [status?.started_at]);
+
+  useEffect(() => {
+    if (!status?.is_staff || connected || joining || status.status === "ended") return;
+    void joinCall("health");
+    // Staff is exempt from billing; the funding value is ignored for staff.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status?.is_staff, status?.status]);
+
+  async function joinCall(source: "health" | "care_quota") {
+    if (joining || connected) return;
+    setJoining(true); setJoinError(null); setFunding(source);
+    let script: HTMLScriptElement | null = null;
     try {
-      const response = await fetch("/api/calls/invite", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ callId: params.callId, username }),
+      const response = await fetch("/api/calls/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId, fundingSource: source }) });
+      const credentials = await response.json();
+      if (!response.ok) throw new Error(credentials.error || "Could not access the audio room.");
+      if (!window.DailyIframe) {
+        script = document.createElement("script");
+        script.src = "https://unpkg.com/@daily-co/daily-js@0.89.1/dist/daily.js";
+        script.async = true;
+        document.head.appendChild(script);
+        await new Promise<void>((resolve, reject) => { script!.onload = () => resolve(); script!.onerror = () => reject(new Error("Audio service could not load. Check your connection and retry.")); });
+      }
+      if (!mountRef.current || !window.DailyIframe) throw new Error("Audio interface did not initialize.");
+      const frame = window.DailyIframe.createFrame(mountRef.current, {
+        showLeaveButton: false, showFullscreenButton: false, showLocalVideo: false,
+        showParticipantsBar: false, showPeopleButton: false, showChat: false,
+        showScreenShareButton: false, showSettingsButton: false, showNetworkIndicator: false,
+        showMeetingName: false, showCopyInviteLinkButton: false, showPoweredBy: false,
+        iframeStyle: { width: "100%", height: "100%", border: "0", opacity: "0.01", pointerEvents: "none" },
+        theme: { colors: { accent: "#176b55", accentText: "#ffffff", background: "#101c19", baseText: "#f2f6f4" } },
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Invitation failed.");
-      setUsername(""); toast("Invitation sent. Staff approval is required before the member can join.");
+      callRef.current = frame;
+      frame.on("joined-meeting", () => {
+        joinedRef.current = true; setConnected(true); setJoining(false); setJoinError(null);
+        void fetch("/api/calls/confirm-join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId, fundingSource: source }) })
+          .then(async result => { if (!result.ok) { const data = await result.json(); throw new Error(data.error || "Call connection could not be verified."); } })
+          .catch(async error => { toast(error instanceof Error ? error.message : "Could not verify call."); await frame.leave().catch(() => undefined); });
+      });
+      frame.on("participant-joined", () => { try { setRemoteCount(Object.values(frame.participants()).filter(p => !p.local).length); } catch { /* participant list not ready */ } });
+      frame.on("participant-left", () => { try { setRemoteCount(Object.values(frame.participants()).filter(p => !p.local).length); } catch { setRemoteCount(0); } });
+      frame.on("left-meeting", () => {
+        if (!joinedRef.current || endingRef.current) return;
+        joinedRef.current = false; setConnected(false);
+        void fetch("/api/calls/leave", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId }) })
+          .finally(() => router.replace("/calls/" + params.callId + "/summary"));
+      });
+      frame.on("error", event => {
+        const detail = event as { errorMsg?: string; message?: string; type?: string };
+        setJoinError(detail?.errorMsg || detail?.message || detail?.type || "The audio connection failed.");
+        setJoining(false); setConnected(false);
+      });
+      await Promise.race([
+        frame.join({ url: credentials.roomUrl, token: credentials.token }),
+        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("Connection timed out. Check microphone permission and network, then retry.")), 30000)),
+      ]);
+      if (!joinedRef.current) throw new Error("Daily did not confirm that you joined the room.");
+    } catch (error) {
+      setJoining(false); setConnected(false);
+      const message = error instanceof Error ? error.message : "Could not connect to the audio call.";
+      setJoinError(message); toast(message);
+      await callRef.current?.leave().catch(() => undefined);
+      callRef.current?.destroy(); callRef.current = null;
+    }
+  }
+
+  async function toggleMute() {
+    const next = !muted;
+    try { await callRef.current?.setLocalAudio(!next); setMuted(next); }
+    catch { toast("Could not change microphone state. Check browser microphone permission."); }
+  }
+  async function leaveCall() {
+    endingRef.current = true;
+    await callRef.current?.leave().catch(() => undefined);
+    await fetch("/api/calls/leave", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId }) }).catch(() => undefined);
+    router.replace("/calls/" + params.callId + "/summary");
+  }
+  async function endForEveryone() {
+    setEnding(true);
+    const response = await fetch("/api/calls/end", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId }) });
+    const data = await response.json();
+    if (!response.ok) { setEnding(false); toast(data.error || "Could not end the call."); return; }
+    endingRef.current = true;
+    await callRef.current?.leave().catch(() => undefined);
+    router.replace("/calls/" + params.callId + "/summary");
+  }
+  async function invite(event: FormEvent) {
+    event.preventDefault(); if (!username.trim()) return; setInviting(true);
+    try {
+      const response = await fetch("/api/calls/invite", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId, username }) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || "Invitation failed.");
+      setUsername(""); toast("Invitation sent. Staff approval is required.");
     } catch (error) { toast(error instanceof Error ? error.message : "Invitation failed."); }
     finally { setInviting(false); }
   }
 
-  async function endForEveryone() {
-    const response = await fetch("/api/calls/end", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ callId: params.callId }),
-    });
-    const data = await response.json();
-    if (!response.ok) { toast(data.error || "Could not end the call."); return; }
-    await callRef.current?.leave(); setEnded(true);
-  }
+  const remaining = status && !status.unlimited && status.started_at ? Math.max(0, status.duration_min * 60 - elapsed) : null;
+  const spend = status?.funding_source === "care_quota" ? quota(status.quota_charged) + " quota points" : money(status?.health_charged || 0) + " Health";
+  const balance = funding === "care_quota" ? quota(status?.quota_remaining || 0) + " quota points" : money(status?.health_balance || 0) + " Health";
+
+  if (!status) return <main className="grid min-h-[70vh] place-items-center px-5"><div className="text-center"><LoaderCircle className="mx-auto animate-spin text-primary" /><p className="mt-3 text-sm text-muted">Preparing your private consultation…</p>{joinError ? <p className="mt-2 text-sm text-danger">{joinError}</p> : null}</div></main>;
 
   return (
-    <main className="mx-auto grid min-h-[calc(100vh-5rem)] max-w-6xl gap-4 px-4 py-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-primary">Sure Health · Private audio</p>
-          <h1 className="mt-1 text-2xl font-semibold">Audio consultation</h1>
-          <p className="mt-1 text-sm text-muted">Microphone audio only. Video and screen sharing are disabled.</p>
-        </div>
-        <button type="button" onClick={() => router.push("/dashboard/appointments")} className="rounded-full border border-border px-4 py-2 text-sm">Back to appointments</button>
+    <main className="mx-auto grid min-h-[calc(100vh-5rem)] max-w-5xl gap-4 px-3 py-4 sm:px-5 sm:py-6">
+      <header className="flex items-center justify-between gap-3">
+        <button type="button" onClick={() => router.push("/dashboard/appointments")} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-4 text-sm"><ArrowLeft size={16} />Appointments</button>
+        <span className="inline-flex items-center gap-2 text-xs font-medium text-muted"><ShieldCheck size={15} className="text-primary" />Private · audio only</span>
       </header>
-      <section className="grid min-h-[60vh] gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="relative min-h-[55vh] overflow-hidden rounded-2xl border border-border bg-[#101c19]">
-          <div ref={mountRef} className="absolute inset-0" />
-          {(loading || joining) && !ended && !joinError ? (
-            <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-center justify-center gap-2 rounded-lg bg-[#101c19]/90 px-3 py-2 text-center text-xs text-white shadow-sm">
-              <LoaderCircle className="animate-spin" size={15} />
-              <span>{joining ? "Connecting to the secure audio room…" : "Preparing secure audio room…"}</span>
+
+      <section className="relative flex min-h-[68vh] flex-col overflow-hidden rounded-[2rem] bg-[#0b1714] text-white shadow-xl">
+        <div ref={mountRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden" />
+        <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-5 py-10 text-center">
+          <div className="mb-7 grid size-28 place-items-center rounded-full border border-white/10 bg-[#1c3931] text-3xl font-semibold tracking-wide shadow-lg sm:size-36">
+            SH
+          </div>
+          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-300">Sure Health consultation</p>
+          <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{connected ? "In consultation" : joining ? "Connecting…" : status.is_staff ? "Joining the consultation" : "Your clinician is waiting"}</h1>
+          <p className="mt-2 inline-flex items-center gap-2 text-sm text-white/65"><Users size={15} />{connected ? (remoteCount > 0 ? "Connected with " + remoteCount + " other participant(s)" : "You are connected") : "Private audio room"}</p>
+          {connected ? <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <div className="rounded-2xl border border-white/10 bg-white/[0.06] px-4 py-3 text-left">
+              <p className="text-[11px] uppercase tracking-wider text-white/50">{remaining === null ? "Connected time" : "Time remaining"}</p>
+              <p className="mt-1 font-mono text-xl tabular-nums">{clock(remaining === null ? elapsed : remaining)}</p>
             </div>
-          ) : null}
-          {joinError && !ended ? (
-            <div className="absolute inset-0 z-10 grid content-center justify-items-center gap-3 bg-[#101c19] px-6 text-center text-white">
-              <PhoneOff size={30} />
-              <h2 className="text-xl font-semibold">Could not connect to the audio call</h2>
-              <p className="max-w-md break-words text-sm text-white/75">{joinError}</p>
-              <button type="button" onClick={() => window.location.reload()} className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-[#101c19]">Retry connection</button>
-            </div>
-          ) : null}
-          {ended ? (
-            <div className="absolute inset-0 grid content-center justify-items-center gap-3 bg-[#101c19] text-white">
-              <PhoneOff size={30} /><h2 className="text-xl font-semibold">You have left the call</h2>
-              <button type="button" onClick={() => router.push("/dashboard/appointments")} className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-[#101c19]">Return to appointments</button>
-            </div>
-          ) : null}
+            {!status.is_staff ? <div className="rounded-2xl border border-white/10 bg-white/[0.06] px-4 py-3 text-left">
+              <p className="text-[11px] uppercase tracking-wider text-white/50">{status.unlimited ? "Spent so far" : "Selected balance"}</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">{status.unlimited ? spend : balance}</p>
+            </div> : null}
+          </div> : null}
+          {joinError ? <div className="mt-6 max-w-md rounded-2xl border border-red-300/20 bg-red-400/10 px-4 py-3 text-sm text-red-100">{joinError}</div> : null}
+          {!connected && !joining && !status.is_staff ? <div className="mt-8 grid w-full max-w-sm gap-3 rounded-3xl border border-white/10 bg-white/[0.06] p-4 text-left">
+            <div><p className="text-sm font-semibold">Choose how to pay</p><p className="mt-1 text-xs text-white/60">Only the selected balance will be charged. You can use one source for this call.</p></div>
+            <button type="button" onClick={() => setFunding("health")} className={"flex min-h-14 items-center justify-between rounded-2xl border px-4 text-left " + (funding === "health" ? "border-emerald-300 bg-emerald-300/10" : "border-white/10 bg-black/10")}>
+              <span className="flex items-center gap-3"><Wallet size={18} /><span><span className="block text-sm font-semibold">Health wallet</span><span className="block text-xs text-white/55">{money(status.health_balance)} Health available</span></span></span><span className={"size-4 rounded-full border " + (funding === "health" ? "border-emerald-300 bg-emerald-300" : "border-white/40")} />
+            </button>
+            <button type="button" onClick={() => setFunding("care_quota")} className={"flex min-h-14 items-center justify-between rounded-2xl border px-4 text-left " + (funding === "care_quota" ? "border-emerald-300 bg-emerald-300/10" : "border-white/10 bg-black/10")}>
+              <span className="flex items-center gap-3"><Activity size={18} /><span><span className="block text-sm font-semibold">Care Quota</span><span className="block text-xs text-white/55">{quota(status.quota_remaining)} points available</span></span></span><span className={"size-4 rounded-full border " + (funding === "care_quota" ? "border-emerald-300 bg-emerald-300" : "border-white/40")} />
+            </button>
+            <button type="button" disabled={funding === "health" ? status.health_balance <= 0 : status.quota_remaining <= 0} onClick={() => void joinCall(funding)} className="mt-1 inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-emerald-400 px-5 text-sm font-bold text-[#092019] disabled:cursor-not-allowed disabled:opacity-40"><Phone size={17} />Join consultation</button>
+          </div> : null}
+          {joining ? <div className="mt-7 inline-flex items-center gap-2 text-sm text-white/70"><LoaderCircle size={17} className="animate-spin" />Connecting your microphone…</div> : null}
+          {connected ? <div className="mt-8 flex items-center gap-4">
+            <button type="button" onClick={() => void toggleMute()} aria-label={muted ? "Unmute microphone" : "Mute microphone"} className={"grid size-16 place-items-center rounded-full border border-white/10 " + (muted ? "bg-white text-[#10231d]" : "bg-white/10 text-white")}>{muted ? <MicOff size={23} /> : <Mic size={23} />}</button>
+            {status.is_staff ? <button type="button" disabled={ending} onClick={() => void endForEveryone()} className="grid size-16 place-items-center rounded-full bg-red-500 text-white disabled:opacity-50" aria-label="End call for everyone">{ending ? <LoaderCircle className="animate-spin" /> : <PhoneOff size={23} />}</button> : <button type="button" onClick={() => void leaveCall()} className="grid size-16 place-items-center rounded-full bg-red-500 text-white" aria-label="Leave call"><PhoneOff size={23} /></button>}
+          </div> : null}
+          {status.is_staff && connected ? <p className="mt-3 text-xs text-white/50">Staff controls · participant billing is handled independently</p> : null}
         </div>
-        <aside className="grid content-start gap-4 rounded-2xl border border-border p-4">
-          <div><h2 className="font-semibold">Invite a member</h2><p className="mt-1 text-xs leading-relaxed text-muted">Invited members must accept and receive staff approval before joining. Each member is billed separately while connected.</p></div>
-          <form onSubmit={(event) => void invite(event)} className="grid gap-2">
-            <label htmlFor="call-invite-username" className="text-xs font-medium text-muted">Member username</label>
-            <input id="call-invite-username" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="@username" className="min-w-0 rounded-xl border border-border bg-bg px-3 py-2.5 text-sm" />
-            <button type="submit" disabled={inviting || !username.trim()} className="inline-flex items-center justify-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-fg disabled:opacity-50"><UserPlus size={15} />{inviting ? "Sending…" : "Send invitation"}</button>
-          </form>
-          {isOwner ? <StaffCallControls callId={params.callId} /> : null}
-          <div className="border-t border-border pt-3"><p className="text-xs leading-relaxed text-muted">Leaving ends billing for your own connection. Other participants remain connected.</p></div>
-          {isOwner ? <button type="button" onClick={() => void endForEveryone()} className="inline-flex items-center justify-center gap-2 rounded-full border border-danger/40 px-4 py-2.5 text-sm font-semibold text-danger"><PhoneOff size={15} />End call for everyone</button> : null}
-          <button type="button" onClick={() => void callRef.current?.leave()} className="inline-flex items-center justify-center gap-2 rounded-full border border-border px-4 py-2.5 text-sm font-semibold"><Phone size={15} />Leave call</button>
-        </aside>
+        <div className="relative z-10 flex items-center justify-between border-t border-white/10 bg-black/20 px-5 py-4 text-xs text-white/50">
+          <span className="inline-flex items-center gap-2"><ShieldCheck size={14} />Secure audio · video disabled</span>
+          <span className="inline-flex items-center gap-2"><Clock3 size={14} />{status.unlimited ? "No preset duration" : status.duration_min + " min booking"}</span>
+        </div>
       </section>
+
+      {status.is_staff ? <section className="grid gap-4 rounded-2xl border border-border p-4 sm:grid-cols-2">
+        <div><h2 className="font-semibold">Invite a member</h2><p className="mt-1 text-xs text-muted">Invited members accept first, then require staff approval.</p><form onSubmit={event => void invite(event)} className="mt-3 flex gap-2"><input value={username} onChange={event => setUsername(event.target.value)} placeholder="@username" aria-label="Member username" className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 text-sm" /><button disabled={inviting || !username.trim()} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-fg disabled:opacity-50"><UserPlus size={15} />Invite</button></form></div>
+        <StaffCallControls callId={params.callId} />
+      </section> : null}
     </main>
   );
 }
