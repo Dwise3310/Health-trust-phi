@@ -9,7 +9,7 @@ export async function POST(request: Request) {
   let body: { callId?: string };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid request." }, { status: 400 }); }
   if (!body.callId) return NextResponse.json({ error: "Call is required." }, { status: 400 });
-  const { data: access, error: accessError } = await supabase.rpc("sh_call_join_authorize", { p_call_id: body.callId });
+  const { data: access, error: accessError } = await supabase.rpc("sh_call_join_authorize_v2", { p_call_id: body.callId, p_funding_source: "health" });
   if (accessError) return NextResponse.json({ error: accessError.message }, { status: 403 });
   const key = process.env.DAILY_API_KEY;
   if (!key) return NextResponse.json({ error: "Daily is not configured." }, { status: 503 });
