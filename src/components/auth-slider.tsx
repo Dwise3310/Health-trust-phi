@@ -109,24 +109,16 @@ export function AuthSlider() {
       toast("Email verification is unavailable right now. Please try again.");
       return null;
     }
-    const origin = process.env.NEXT_PUBLIC_SITE_URL || window.location.origin;
-    const options = {
-      data: { full_name: fullName, phone, referred_by: referredBy.trim() },
-      emailRedirectTo: `${origin}/auth/callback`,
-    };
-    const result = signupOtpRequested
-      ? await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: options.emailRedirectTo } })
-      : await supabase.auth.signUp({ email, password: upPassword, options });
-    if (result.error) {
-      toast(result.error.message);
-      return result.error.message;
-    }
-    if (!signupOtpRequested && result.data.user && result.data.user.identities?.length === 0) {
-      const resent = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: options.emailRedirectTo } });
-      if (resent.error) {
-        toast("This email may already be registered. Sign in or use password recovery.");
-        return resent.error.message;
-      }
+    const { error } = await supabase.auth.signInWithOtp({
+      email,
+      options: {
+        shouldCreateUser: true,
+        data: { full_name: fullName, phone, referred_by: referredBy.trim() },
+      },
+    });
+    if (error) {
+      toast(error.message);
+      return error.message;
     }
     setSignupOtpRequested(true);
     toast("Verification code sent. Check your inbox.");
@@ -138,7 +130,7 @@ export function AuthSlider() {
     const { error } = await supabase.auth.verifyOtp({
       email: upEmail.trim(),
       token: code,
-      type: "signup",
+      type: "email",
     });
     if (error) {
       toast(error.message);
