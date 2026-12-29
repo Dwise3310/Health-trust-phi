@@ -51,6 +51,21 @@ after insert or update of scheduled_at,status on public.appointments
 for each row execute function public.sh_schedule_audio_call_reminder();
 revoke all on function public.sh_schedule_audio_call_reminder() from public,anon,authenticated;
 
+-- Backfill upcoming audio bookings created before this migration.
+insert into public.push_outbox(user_id,event_key,related_id,title,body,data,scheduled_for)
+select a.user_id,'visit.call_reminder',a.id::text,
+  'Your audio consultation is approaching',
+  'Your Sure Health audio consultation is scheduled for '||
+    to_char(a.scheduled_at at time zone 'Africa/Lagos','DD Mon YYYY, HH12:MI AM')||
+    '. Open Sure Health and get ready to join.',
+  jsonb_build_object('url','/dashboard/appointments'),
+  a.created_at+((a.scheduled_at-a.created_at)*0.8)
+from public.appointments a
+where a.kind='audio' and a.status in ('scheduled','open','confirmed')
+  and a.scheduled_at>now()
+  and a.created_at+((a.scheduled_at-a.created_at)*0.8)>now()
+on conflict(user_id,event_key,related_id) where related_id is not null do nothing;
+
 -- Staff starting a call must wake the booking member immediately, including
 -- when Chrome is backgrounded or closed (provided browser push is enabled).
 insert into public.notification_event_settings(
