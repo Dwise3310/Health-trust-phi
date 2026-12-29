@@ -1,6 +1,5 @@
 import { LegalLayout } from "@/components/legal-layout";
 import {
-  CALL_PRICES,
   CARD_PRICE_HEALTH,
   PHYSICAL_PRICES,
   TIERS,
@@ -23,11 +22,7 @@ export default function Page() {
       <p>Sure Health Prime: {formatPrice(TIERS.prime.priceHealth)}</p>
       <p>Normal digital card: {formatPrice(CARD_PRICE_HEALTH)}</p>
       <p>VIP digital card: {formatPrice(VIP_CARD_PRICE_HEALTH)}</p>
-      {CALL_PRICES.map((c) => (
-        <p key={c.minutes}>
-          Audio call {c.minutes} min: {formatPrice(c.health)}
-        </p>
-      ))}
+      <p>In-app audio calls are billed per connected minute, not upfront. Current starting rates are Prime 0.25 Health/min, Plus 0.35 Health/min, Base 0.50 Health/min and unsubscribed 0.75 Health/min. The rate shown before joining is the rate that applies to your account.</p>
       {PHYSICAL_PRICES.map((c) => (
         <p key={c.minutes}>
           Physical booking {c.minutes} min: {formatPrice(c.health)}
