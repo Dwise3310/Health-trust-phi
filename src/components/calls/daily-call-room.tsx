@@ -62,6 +62,14 @@ export function DailyCallRoom() {
     }
   }, [params.callId, router]);
 
+  useEffect(() => () => {
+    if (callRef.current) {
+      void callRef.current.leave().catch(() => undefined);
+      callRef.current.destroy();
+      callRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     void loadStatus().catch(error => { if (active) setJoinError(error instanceof Error ? error.message : "Call status unavailable."); });
