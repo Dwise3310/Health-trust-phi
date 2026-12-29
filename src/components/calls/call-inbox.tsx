@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BellRing, Phone } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/toast";
@@ -17,6 +17,7 @@ export function CallInbox() {
   const [invites, setInvites] = useState<Invite[]>([]);
   const [calls, setCalls] = useState<ActiveCall[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const seenCalls = useRef<Set<string>>(new Set());
   const load = useCallback(async () => {
     const supabase = createClient();
     if (!supabase) return;
@@ -25,12 +26,27 @@ export function CallInbox() {
     ]);
     if (inviteError || callError) return;
     setInvites(Array.isArray(inviteData) ? inviteData as Invite[] : []);
-    setCalls(Array.isArray(callData) ? callData as ActiveCall[] : []);
+    const nextCalls = Array.isArray(callData) ? callData as ActiveCall[] : [];
+    for (const call of nextCalls) {
+      if (!seenCalls.current.has(call.call_id)) {
+        const alreadyLoaded = seenCalls.current.size > 0;
+        seenCalls.current.add(call.call_id);
+        if (alreadyLoaded) toast("Your clinician has joined. Your audio consultation is ready.");
+        if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+          new Notification("Sure Health · Audio consultation ready", { body: "Your clinician has entered the private audio room. Tap to join." });
+        }
+      }
+    }
+    setCalls(nextCalls);
   }, []);
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 12000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => void load(), 2500);
+    const supabase = createClient();
+    const channel = supabase?.channel("sure-health-call-inbox")
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications" }, () => { void load(); })
+      .subscribe();
+    return () => { window.clearInterval(timer); if (channel) void supabase?.removeChannel(channel); };
   }, [load]);
 
   async function respond(id: string, accept: boolean) {
