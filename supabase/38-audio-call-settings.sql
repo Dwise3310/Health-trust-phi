@@ -154,3 +154,91 @@ revoke all on function public.sh_admin_call_settings() from public, anon;
 revoke all on function public.sh_admin_save_call_settings(numeric,numeric,numeric,numeric,numeric,numeric,numeric,integer[],integer,integer,integer,integer,numeric,numeric,integer,integer,integer) from public, anon;
 grant execute on function public.sh_admin_call_settings() to authenticated;
 grant execute on function public.sh_admin_save_call_settings(numeric,numeric,numeric,numeric,numeric,numeric,numeric,integer[],integer,integer,integer,integer,numeric,numeric,integer,integer,integer) to authenticated;
+
+
+-- Audio bookings reserve a time slot but do not debit the member's wallet.
+-- The connected-time meter will charge each member independently after joining.
+alter table public.appointments
+  add column if not exists audio_unlimited boolean not null default false;
+
+create or replace function public.sh_book_visit(
+  p_kind text, p_minutes integer, p_when timestamptz, p_note text, p_cost numeric
+)
+returns numeric
+language plpgsql
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+declare
+  trusted_price numeric;
+  next_bal numeric;
+  visit_id bigint;
+  visit_reference text;
+  call_settings public.call_system_settings%rowtype;
+begin
+  if auth.uid() is null then raise exception 'Not signed in'; end if;
+  if p_when is null or p_when <= now() then raise exception 'Choose a future appointment time'; end if;
+  if length(coalesce(p_note,'')) > 500 then raise exception 'Visit note is too long'; end if;
+
+  if p_kind='audio' then
+    select * into strict call_settings from public.call_system_settings where id=1;
+    if p_minutes=0 then
+      trusted_price := 0;
+    elsif p_minutes < call_settings.custom_duration_min or p_minutes > call_settings.custom_duration_max then
+      raise exception 'Choose a duration within the configured custom-call limits';
+    elsif not (p_minutes=any(call_settings.duration_presets)) then
+      -- Custom durations are accepted within the configured range.
+      trusted_price := 0;
+    else
+      trusted_price := 0;
+    end if;
+    if p_cost is distinct from 0::numeric then
+      raise exception 'Audio calls are billed only while each member is connected';
+    end if;
+    select health_balance into next_bal from public.wallets where user_id=auth.uid() for update;
+    if next_bal is null then raise exception 'Wallet not found'; end if;
+  elsif p_kind='physical' then
+    trusted_price := case
+      when p_minutes=30 then 40
+      when p_minutes=60 then 80
+      when p_minutes=90 then 110
+      else null
+    end;
+    if trusted_price is null then raise exception 'Invalid physical visit duration'; end if;
+    if p_cost is distinct from trusted_price then
+      raise exception 'The visit price has changed. Refresh the booking page and try again.';
+    end if;
+    update public.wallets
+      set health_balance=health_balance-trusted_price
+      where user_id=auth.uid() and health_balance>=trusted_price
+      returning health_balance into next_bal;
+    if next_bal is null then raise exception 'Not enough Health'; end if;
+  else
+    raise exception 'Invalid visit type';
+  end if;
+
+  insert into public.appointments(user_id,kind,duration_min,scheduled_at,health_cost,notes,status,audio_unlimited)
+  values(auth.uid(),p_kind,p_minutes,p_when,trusted_price,nullif(btrim(coalesce(p_note,'')),''),'scheduled',p_kind='audio' and p_minutes=0)
+  returning id,public_reference into visit_id,visit_reference;
+
+  if p_kind='physical' then
+    insert into public.wallet_tx(user_id,amount,kind,note)
+    values(auth.uid(),-trusted_price,'appointment',
+      'Physical visit · '||p_minutes||' min · '||to_char(p_when,'DD Mon YYYY HH24:MI')||' · '||trusted_price||' Health');
+  end if;
+
+  insert into public.desk_requests(kind,ref_id,user_id,title,detail,amount,status,public_reference)
+  values('visit','visit-'||visit_id,auth.uid(),
+    case when p_kind='audio' then 'Audio call' else 'Physical visit' end,
+    case when p_kind='audio' and p_minutes=0 then 'Unlimited · billed only while connected'
+      else p_minutes||' min' end
+      ||' · '||to_char(p_when,'DD Mon YYYY HH24:MI')
+      ||coalesce(' · '||nullif(btrim(p_note),''),''),
+    trusted_price,'open',visit_reference);
+
+  return next_bal;
+end;
+$function$;
+
+revoke all on function public.sh_book_visit(text,integer,timestamptz,text,numeric) from public,anon;
+grant execute on function public.sh_book_visit(text,integer,timestamptz,text,numeric) to authenticated;
