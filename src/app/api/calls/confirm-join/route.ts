@@ -6,10 +6,10 @@ export async function POST(request: Request) {
   if (!supabase) return NextResponse.json({ error: "Authentication unavailable." }, { status: 503 });
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
-  let body: { callId?: string };
+  let body: { callId?: string; fundingSource?: "health" | "care_quota" };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Invalid request." }, { status: 400 }); }
   if (!body.callId) return NextResponse.json({ error: "Call is required." }, { status: 400 });
-  const { data: access, error: accessError } = await supabase.rpc("sh_call_join_authorize_v2", { p_call_id: body.callId, p_funding_source: "health" });
+  const { data: access, error: accessError } = await supabase.rpc("sh_call_join_authorize_v2", { p_call_id: body.callId, p_funding_source: body.fundingSource || "health" });
   if (accessError) return NextResponse.json({ error: accessError.message }, { status: 403 });
   const key = process.env.DAILY_API_KEY;
   if (!key) return NextResponse.json({ error: "Daily is not configured." }, { status: 503 });
