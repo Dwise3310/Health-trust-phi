@@ -312,7 +312,7 @@ export default function AppointmentsPage() {
               <li key={b.id} className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="font-semibold">
-                    {b.kind === "audio" ? "Audio call" : "Physical visit"} · {b.duration_min} min
+                    {b.kind === "audio" ? "Audio call" : "Physical visit"} · {b.kind === "audio" && b.duration_min === 0 ? "Unlimited" : b.duration_min + " min"}
                   </p>
                   <p className="mt-1 font-mono text-xs text-muted">{b.visit_id || `VIS-${b.id}`}</p>
                   <p className="mt-1 text-sm text-muted">{formatWhen(b.scheduled_at)}</p>

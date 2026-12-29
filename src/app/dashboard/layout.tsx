@@ -8,6 +8,7 @@ import { DashDock, DashSidebar } from "@/components/dash-dock";
 import { HeartbeatLoader } from "@/components/heartbeat-loader";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { NotificationBell } from "@/components/notification-bell";
+import { CallInbox } from "@/components/calls/call-inbox";
 import { HOSPITAL } from "@/lib/constants";
 import { SESSION_MAX_AGE } from "@/lib/session";
 import { createClient } from "@/lib/supabase/client";
@@ -136,6 +137,7 @@ export default function DashboardLayout({
               <AccountMenu name={mini.name} avatarUrl={mini.avatar} onSignOut={signOut} />
             </div>
           </div>
+          <div className="mx-auto w-full max-w-5xl px-4 pt-4 lg:px-8"><CallInbox /></div>
           <div
             key={pathname}
             className="tab-in mx-auto w-full max-w-5xl px-4 pb-32 pt-6 lg:px-8 lg:pb-12 lg:pt-8"

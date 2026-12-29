@@ -987,6 +987,21 @@ function QueuePane({ kind }: { kind: string }) {
     }
   }
 
+  async function startAudioCall(appointmentId: number) {
+    try {
+      const response = await fetch("/api/calls/start", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ appointmentId }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not start the audio call.");
+      window.location.href = "/calls/" + data.callId;
+      toast("Audio consultation is ready. The member has been notified.");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not start the audio call.");
+    }
+  }
+
   return (
     <section className="grid gap-4">
       <div>
@@ -1031,6 +1046,11 @@ function QueuePane({ kind }: { kind: string }) {
                     <p>Phone: {visit.phone || "-"}</p>
                     <p>Notes: {visit.notes || "-"}</p>
                     <p>Booked: {when(visit.created_at)}</p>
+                    {visit.kind === "audio" && visit.status !== "cancelled" && visit.status !== "done" ? (
+                      <button type="button" className="mt-2 w-fit rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-fg" onClick={() => void startAudioCall(visit.appointment_id)}>
+                        Start audio consultation
+                      </button>
+                    ) : null}
                     {visit.desk_id && (visit.status === "scheduled" || visit.status === "confirmed" || visit.status === "open") ? (
                       <div className="flex flex-wrap gap-3 border-t border-border pt-3">
                         {visit.status === "scheduled" || visit.status === "open" ? <button type="button" className="font-semibold text-primary" onClick={() => void act(visit.desk_id!, "confirmed")}>Confirm visit</button> : null}

@@ -141,6 +141,22 @@ export function CallSettingsPane() {
     toast("Call settings saved");
   }
 
+  const [webhookBusy, setWebhookBusy] = useState(false);
+
+  async function connectDailyWebhook() {
+    setWebhookBusy(true);
+    try {
+      const response = await fetch("/api/calls/webhook/register", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not connect Daily webhooks.");
+      toast("Daily participant webhooks connected.");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not connect Daily webhooks.");
+    } finally {
+      setWebhookBusy(false);
+    }
+  }
+
   if (loading) return <HeartbeatLoader label="Loading call settings" />;
 
   return (
@@ -219,6 +235,14 @@ export function CallSettingsPane() {
           <button type="submit" disabled={saving} className="min-h-11 rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Saving settings…" : "Save call settings"}</button>
         </div>
       </form>
+      <section className="grid gap-3 border-t border-border pt-6">
+        <div><h2 className="text-lg font-semibold">Daily event connection</h2>
+          <p className="mt-1 max-w-2xl text-sm text-muted">Connect signed participant events so joins and leaves are settled immediately. A private server monitor also checks active rooms every minute.</p>
+        </div>
+        <button type="button" onClick={() => void connectDailyWebhook()} disabled={webhookBusy} className="w-fit min-h-11 rounded-lg border border-border px-4 py-2.5 text-sm font-semibold disabled:opacity-50">
+          {webhookBusy ? "Connecting Daily…" : "Connect Daily webhooks"}
+        </button>
+      </section>
     </section>
   );
 }
