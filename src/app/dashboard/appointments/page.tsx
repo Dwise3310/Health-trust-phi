@@ -118,7 +118,7 @@ export default function AppointmentsPage() {
       return;
     }
     if (kind === "audio" && !isUnlimited && (!Number.isInteger(price.minutes) || price.minutes < audioOptions.custom_duration_min || price.minutes > audioOptions.custom_duration_max)) {
-      toast("Enter a custom call duration between ${audioOptions.custom_duration_min} and ${audioOptions.custom_duration_max} minutes.");
+      toast(`Enter a custom call duration between ${audioOptions.custom_duration_min} and ${audioOptions.custom_duration_max} minutes.`);
       return;
     }
     setBusy(true);
@@ -237,7 +237,7 @@ export default function AppointmentsPage() {
                   </button>
                   <label className="grid min-w-[180px] gap-1.5 text-sm">
                     Custom minutes
-                    <input type="number" min={audioOptions.custom_duration_min} max={audioOptions.custom_duration_max} step={1} value={isUnlimited || [25,30,45,60].includes(Number(slot)) ? "" : slot}
+                    <input type="number" min={audioOptions.custom_duration_min} max={audioOptions.custom_duration_max} step={1} value={isUnlimited || audioOptions.duration_presets.includes(Number(slot)) ? "" : slot}
                       onChange={(e) => setSlot(e.target.value)} placeholder="Enter minutes"
                       className="rounded-xl border border-border bg-bg px-3 py-2.5" />
                   </label>
