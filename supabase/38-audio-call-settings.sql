@@ -184,11 +184,9 @@ begin
     select * into strict call_settings from public.call_system_settings where id=1;
     if p_minutes=0 then
       trusted_price := 0;
-    elsif p_minutes < call_settings.custom_duration_min or p_minutes > call_settings.custom_duration_max then
-      raise exception 'Choose a duration within the configured custom-call limits';
-    elsif not (p_minutes=any(call_settings.duration_presets)) then
-      -- Custom durations are accepted within the configured range.
-      trusted_price := 0;
+    elsif not (p_minutes=any(call_settings.duration_presets))
+      and (p_minutes < call_settings.custom_duration_min or p_minutes > call_settings.custom_duration_max) then
+      raise exception 'Choose a preset or a duration within the configured custom-call limits';
     else
       trusted_price := 0;
     end if;
