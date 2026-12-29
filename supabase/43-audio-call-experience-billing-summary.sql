@@ -183,7 +183,7 @@ begin
  if a.user_id<>auth.uid() and not staff and not found then raise exception 'Not authorized to view this call summary'; end if;
  select json_agg(json_build_object('name',coalesce(pr.full_name,pr.username,'Member'),
    'role',ap.participant_role,'status',ap.status,'funding_source',ap.funding_source,
-   'duration_seconds',ap.billable_seconds,'health_spent',ap.health_charged,'quota_spent',ap.quota_charged))
+   'duration_seconds',case when ap.participant_role='staff' then greatest(0,extract(epoch from (coalesce(ap.left_at,c.ended_at,now())-coalesce(ap.joined_at,c.started_at)))) else ap.billable_seconds end,'health_spent',ap.health_charged,'quota_spent',ap.quota_charged))
  into result from public.audio_call_participants ap join public.profiles pr on pr.id=ap.user_id
  where ap.call_id=c.id and (staff or ap.user_id=auth.uid());
  return json_build_object('call_id',c.id,'appointment_id',c.appointment_id,'status',c.status,
