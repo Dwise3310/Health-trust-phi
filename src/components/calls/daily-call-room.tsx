@@ -93,14 +93,22 @@ export function DailyCallRoom() {
           toast(message);
         });
         setJoining(true);
-        await frame.join({ url: credentials.roomUrl, token: credentials.token });
-        if (!cancelled) setLoading(false);
+        await Promise.race([
+          frame.join({ url: credentials.roomUrl, token: credentials.token }),
+          new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("The audio connection timed out. Check your network and microphone permission, then retry.")), 30000)),
+        ]);
+        if (!cancelled && !joinedRef.current) {
+          setLoading(false);
+          setJoining(false);
+          setJoinError("Daily did not confirm that you entered the room. Check your network and microphone permission, then retry.");
+        }
       } catch (error) {
         if (!cancelled) {
           const detail = error as { message?: string; errorMsg?: string; info?: string; error?: string };
           const message = error instanceof Error ? error.message : detail?.errorMsg || detail?.message || detail?.info || detail?.error || (typeof error === "string" ? error : JSON.stringify(error));
           const readable = message && message !== "{}" ? message : "Daily rejected the connection without returning an error message. Check microphone permission and retry.";
           setLoading(false); setJoining(false); setJoinError(readable);
+          void callRef.current?.leave().catch(() => undefined);
           toast(readable);
         }
       }
