@@ -160,7 +160,7 @@ export function DailyCallRoom() {
       call.on("participant-updated", updateParticipants);
       call.on("track-started", event => {
         const media = event as { participant?: DailyParticipant; track?: MediaStreamTrack; type?: string };
-        if (media.type !== "audio" || media.participant?.local || !media.track || !remoteAudioRef.current) return;
+        if (media.type !== "audio" || !media.participant || media.participant.local || !media.track || !remoteAudioRef.current) return;
         const key = media.participant.session_id || "remote";
         let audio = remoteAudioRef.current.querySelector('[data-session="' + key + '"]') as HTMLAudioElement | null;
         if (!audio) {
