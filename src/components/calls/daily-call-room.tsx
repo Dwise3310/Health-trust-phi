@@ -16,7 +16,7 @@ type DailyCall = {
 };
 type DailyFactory = { createFrame(container: HTMLElement, options: Record<string, unknown>): DailyCall };
 type CallStatus = {
-  status: string; is_staff: boolean; participant_status: string; funding_source: string;
+  status: string; is_staff: boolean; participant_status: string; funding_source: string; counterpart_name?: string | null;
   duration_min: number; unlimited: boolean; started_at: string | null; ended_at: string | null;
   health_charged: number; quota_charged: number; billable_seconds: number;
   health_balance: number; quota_remaining: number;
@@ -198,10 +198,11 @@ export function DailyCallRoom() {
         <div ref={mountRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden" />
         <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-5 py-10 text-center">
           <div className="mb-7 grid size-28 place-items-center rounded-full border border-white/10 bg-[#1c3931] text-3xl font-semibold tracking-wide shadow-lg sm:size-36">
-            SH
+            {(status.counterpart_name || "Sure Health").split(/\\s+/).map(part => part[0]).slice(0, 2).join("").toUpperCase()}
           </div>
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-300">Sure Health consultation</p>
-          <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{connected ? (remoteCount > 0 ? "In consultation" : "Waiting for participant") : joining ? "Connecting…" : status.is_staff ? "Joining the consultation" : "Your clinician is waiting"}</h1>
+          <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{status.counterpart_name || (status.is_staff ? "Member" : "Hospital clinician")}</h1>
+          <p className="mt-1 text-sm text-white/65">{connected ? (remoteCount > 0 ? "In consultation" : "Waiting for participant") : joining ? "Connecting…" : status.is_staff ? "Joining the consultation" : "Your clinician is waiting"}</p>
           <p className="mt-2 inline-flex items-center gap-2 text-sm text-white/65"><Users size={15} />{connected ? (remoteCount > 0 ? "Connected with " + remoteCount + " other participant(s)" : "You are connected") : "Private audio room"}</p>
           {connected ? <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             {!status.is_staff && status.unlimited ? <div className="min-w-44 rounded-2xl border border-emerald-200/20 bg-emerald-200/10 px-5 py-4 text-left">
