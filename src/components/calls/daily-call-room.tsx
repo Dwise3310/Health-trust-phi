@@ -6,15 +6,16 @@ import { ArrowLeft, Clock3, LoaderCircle, Mic, MicOff, Phone, PhoneOff, ShieldCh
 import { useToast } from "@/components/toast";
 import { StaffCallControls } from "@/components/calls/staff-call-controls";
 
+type DailyParticipant = { user_name?: string; local?: boolean; audio?: boolean };
 type DailyCall = {
-  join(options: { url: string; token: string }): Promise<void>;
+  join(options: { url: string; token: string; startVideoOff: boolean }): Promise<unknown>;
   leave(): Promise<void>;
   destroy(): void;
   setLocalAudio(enabled: boolean): Promise<void>;
-  participants(): Record<string, { user_name?: string; local?: boolean; audio?: boolean }>;
+  participants(): Record<string, DailyParticipant>;
   on(event: string, callback: (event?: unknown) => void): void;
 };
-type DailyFactory = { createFrame(container: HTMLElement, options: Record<string, unknown>): DailyCall };
+type DailyFactory = { createCallObject(options?: Record<string, unknown>): DailyCall };
 type CallStatus = {
   status: string; is_staff: boolean; participant_status: string; funding_source: string; counterpart_name?: string | null;
   duration_min: number; unlimited: boolean; started_at: string | null; ended_at: string | null;
@@ -34,7 +35,6 @@ export function DailyCallRoom() {
   const params = useParams<{ callId: string }>();
   const router = useRouter();
   const { toast } = useToast();
-  const mountRef = useRef<HTMLDivElement>(null);
   const callRef = useRef<DailyCall | null>(null);
   const joinedRef = useRef(false);
   const endingRef = useRef(false);
@@ -86,71 +86,109 @@ export function DailyCallRoom() {
     return () => window.clearInterval(timer);
   }, [status?.started_at]);
 
-  useEffect(() => {
-    if (!status?.is_staff || connected || joining || status.status === "ended") return;
-    void joinCall("health");
-    // Staff is exempt from billing; the funding value is ignored for staff.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status?.is_staff, status?.status]);
+  async function loadDailySdk() {
+    if (window.DailyIframe) return window.DailyIframe;
+    const existing = document.querySelector('script[data-sure-health-daily="true"]') as HTMLScriptElement | null;
+    const script = existing || document.createElement("script");
+    if (!existing) {
+      script.src = "https://unpkg.com/@daily-co/daily-js@0.89.1/dist/daily.js";
+      script.async = true;
+      script.dataset.sureHealthDaily = "true";
+      document.head.appendChild(script);
+    }
+    await new Promise<void>((resolve, reject) => {
+      if (window.DailyIframe) return resolve();
+      const onLoad = () => { cleanup(); resolve(); };
+      const onError = () => { cleanup(); reject(new Error("The secure audio engine could not load. Check your connection and retry.")); };
+      const cleanup = () => { script.removeEventListener("load", onLoad); script.removeEventListener("error", onError); };
+      script.addEventListener("load", onLoad, { once: true });
+      script.addEventListener("error", onError, { once: true });
+      if (window.DailyIframe) { cleanup(); resolve(); }
+    });
+    if (!window.DailyIframe) throw new Error("The secure audio engine did not initialize.");
+    return window.DailyIframe;
+  }
 
   async function joinCall(source: "health" | "care_quota") {
-    if (joining || connected) return;
+    if (joining || connected || callRef.current) return;
     setJoining(true); setJoinError(null); setFunding(source);
-    let script: HTMLScriptElement | null = null;
+    let call: DailyCall | null = null;
+    let joined = false;
+    let resolveJoined: (() => void) | null = null;
     try {
-      const response = await fetch("/api/calls/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId, fundingSource: source }) });
+      // Called directly by the member/staff CTA to preserve the mobile user gesture.
+      const response = await fetch("/api/calls/join", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callId: params.callId, fundingSource: source }),
+      });
       const credentials = await response.json();
       if (!response.ok) throw new Error(credentials.error || "Could not access the audio room.");
-      if (!window.DailyIframe) {
-        script = document.createElement("script");
-        script.src = "https://unpkg.com/@daily-co/daily-js@0.89.1/dist/daily.js";
-        script.async = true;
-        document.head.appendChild(script);
-        await new Promise<void>((resolve, reject) => { script!.onload = () => resolve(); script!.onerror = () => reject(new Error("Audio service could not load. Check your connection and retry.")); });
-      }
-      if (!mountRef.current || !window.DailyIframe) throw new Error("Audio interface did not initialize.");
-      const frame = window.DailyIframe.createFrame(mountRef.current, {
-        showLeaveButton: false, showFullscreenButton: false, showLocalVideo: false,
-        showParticipantsBar: false, showPeopleButton: false, showChat: false,
-        showScreenShareButton: false, showSettingsButton: false, showNetworkIndicator: false,
-        showMeetingName: false, showCopyInviteLinkButton: false, showPoweredBy: false,
-        iframeStyle: { position: "absolute", width: "1px", height: "1px", border: "0", opacity: "0", pointerEvents: "none", left: "-2px", top: "-2px" },
-        theme: { colors: { accent: "#176b55", accentText: "#ffffff", background: "#101c19", baseText: "#f2f6f4" } },
+      const Daily = await loadDailySdk();
+      call = Daily.createCallObject({ subscribeToTracksAutomatically: true });
+      callRef.current = call;
+      const joinedPromise = new Promise<void>(resolve => { resolveJoined = resolve; });
+
+      call.on("joined-meeting", () => {
+        joined = true;
+        joinedRef.current = true;
+        resolveJoined?.();
+        setConnected(true); setJoining(false); setJoinError(null);
+        try { setRemoteCount(Object.values(call!.participants()).filter(person => !person.local).length); }
+        catch { setRemoteCount(0); }
+        void fetch("/api/calls/confirm-join", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ callId: params.callId, fundingSource: source }),
+        }).then(async result => {
+          if (!result.ok) {
+            const data = await result.json();
+            throw new Error(data.error || "Call connection could not be verified.");
+          }
+        }).catch(async error => {
+          toast(error instanceof Error ? error.message : "Could not verify call.");
+          endingRef.current = true;
+          await call?.leave().catch(() => undefined);
+          router.replace("/calls/" + params.callId + "/summary");
+        });
       });
-      callRef.current = frame;
-      frame.on("joined-meeting", () => {
-        joinedRef.current = true; setConnected(true); setJoining(false); setJoinError(null);
-        try { setRemoteCount(Object.values(frame.participants()).filter(person => !person.local).length); } catch { setRemoteCount(0); }
-        void fetch("/api/calls/confirm-join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId, fundingSource: source }) })
-          .then(async result => { if (!result.ok) { const data = await result.json(); throw new Error(data.error || "Call connection could not be verified."); } })
-          .catch(async error => { toast(error instanceof Error ? error.message : "Could not verify call."); await frame.leave().catch(() => undefined); });
-      });
-      frame.on("participant-joined", () => { try { setRemoteCount(Object.values(frame.participants()).filter(p => !p.local).length); } catch { /* participant list not ready */ } });
-      frame.on("participant-left", () => { try { setRemoteCount(Object.values(frame.participants()).filter(p => !p.local).length); } catch { setRemoteCount(0); } });
-      frame.on("left-meeting", () => {
+      const updateParticipants = () => {
+        try { setRemoteCount(Object.values(call!.participants()).filter(person => !person.local).length); }
+        catch { setRemoteCount(0); }
+      };
+      call.on("participant-joined", updateParticipants);
+      call.on("participant-left", updateParticipants);
+      call.on("participant-updated", updateParticipants);
+      call.on("left-meeting", () => {
         if (!joinedRef.current || endingRef.current) return;
         joinedRef.current = false; setConnected(false);
-        void fetch("/api/calls/leave", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callId: params.callId }) })
-          .finally(() => router.replace("/calls/" + params.callId + "/summary"));
+        void fetch("/api/calls/leave", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ callId: params.callId }),
+        }).finally(() => router.replace("/calls/" + params.callId + "/summary"));
       });
-      frame.on("error", event => {
+      call.on("error", event => {
         const detail = event as { errorMsg?: string; message?: string; type?: string };
         const raw = detail?.errorMsg || detail?.message || detail?.type || "The audio connection failed.";
         const lower = raw.toLowerCase();
-        setJoinError(lower.includes("permission") || lower.includes("microphone") || lower.includes("notallowed") ? "Microphone access is blocked. Allow microphone access for this site in Chrome settings, then retry." : raw);
-        setJoining(false); setConnected(false);
+        setJoinError(lower.includes("permission") || lower.includes("microphone") || lower.includes("notallowed")
+          ? "Microphone access is blocked. Allow microphone access for Sure Health in browser settings, then retry."
+          : raw);
+        if (!joined) setJoining(false);
       });
+
+      await call.join({ url: credentials.roomUrl, token: credentials.token, startVideoOff: true });
       await Promise.race([
-        frame.join({ url: credentials.roomUrl, token: credentials.token }),
-        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("The audio service did not finish connecting. Check microphone access and your connection, then retry.")), 30000)),
+        joinedPromise,
+        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("Daily could not complete the audio connection. Check microphone permission and network, then retry.")), 25000)),
       ]);
-      if (!joinedRef.current) throw new Error("Daily did not confirm that you joined the room.");
     } catch (error) {
-      setJoining(false); setConnected(false);
+      setJoining(false); setConnected(false); joinedRef.current = false;
       const message = error instanceof Error ? error.message : "Could not connect to the audio call.";
       setJoinError(message); toast(message);
-      await callRef.current?.leave().catch(() => undefined);
-      callRef.current?.destroy(); callRef.current = null;
+      if (call) {
+        await call.leave().catch(() => undefined);
+        call.destroy();
+      }
+      if (callRef.current === call) callRef.current = null;
     }
   }
 
@@ -198,7 +236,6 @@ export function DailyCallRoom() {
       </header>
 
       <section className="relative flex min-h-[68vh] flex-col overflow-hidden rounded-[2rem] bg-[#0b1714] text-white shadow-xl">
-        <div ref={mountRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden" />
         <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-5 py-10 text-center">
           <div className="mb-7 grid size-28 place-items-center rounded-full border border-white/10 bg-[#1c3931] text-3xl font-semibold tracking-wide shadow-lg sm:size-36">
             {(status.counterpart_name || "Sure Health").split(" ").map(part => part[0]).slice(0, 2).join("").toUpperCase()}
@@ -222,14 +259,14 @@ export function DailyCallRoom() {
             </div> : null}
           </div> : null}
           {joinError ? <div className="mt-6 max-w-md rounded-2xl border border-red-300/20 bg-red-400/10 px-4 py-3 text-sm text-red-100">{joinError}</div> : null}
-          {!connected && !joining && !status.is_staff ? <div className="mt-8 grid w-full max-w-sm gap-3 rounded-3xl border border-white/10 bg-white/[0.06] p-5 text-left">
+          {!connected && !joining ? <div className="mt-8 grid w-full max-w-sm gap-3 rounded-3xl border border-white/10 bg-white/[0.06] p-5 text-left">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-200/70">Your saved billing preference</p>
-              <p className="mt-2 text-lg font-semibold">{funding === "care_quota" ? "Care Quota" : "Health wallet"}</p>
-              <p className="mt-1 text-sm text-white/60">{funding === "care_quota" ? quota(status.quota_remaining) + " quota points available" : money(status.health_balance) + " Health available"}</p>
-              <p className="mt-2 text-xs text-white/50">To change where future calls are billed, update Audio consultation billing in the Visits tab before booking.</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-200/70">{status.is_staff ? "Clinician controls" : "Your saved billing preference"}</p>
+              <p className="mt-2 text-lg font-semibold">{status.is_staff ? "Ready to join securely" : funding === "care_quota" ? "Care Quota" : "Health wallet"}</p>
+              {!status.is_staff ? <p className="mt-1 text-sm text-white/60">{funding === "care_quota" ? quota(status.quota_remaining) + " quota points available" : money(status.health_balance) + " Health available"}</p> : null}
+              <p className="mt-2 text-xs text-white/50">{status.is_staff ? "Tap below to activate your microphone and enter the private audio room." : "Your selected balance is charged only while you are connected."}</p>
             </div>
-            <button type="button" disabled={funding === "health" ? status.health_balance <= 0 : status.quota_remaining <= 0} onClick={() => void joinCall(funding)} className="mt-1 inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-emerald-400 px-5 text-sm font-bold text-[#092019] disabled:cursor-not-allowed disabled:opacity-40"><Phone size={17} />Join consultation</button>
+            <button type="button" disabled={!status.is_staff && (funding === "health" ? status.health_balance <= 0 : status.quota_remaining <= 0)} onClick={() => void joinCall(status.is_staff ? "health" : funding)} className="mt-1 inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-emerald-400 px-5 text-sm font-bold text-[#092019] disabled:cursor-not-allowed disabled:opacity-40"><Phone size={17} />Join consultation</button>
           </div> : null}
           {joining ? <div className="mt-7 inline-flex items-center gap-2 text-sm text-white/70"><LoaderCircle size={17} className="animate-spin" />Connecting your microphone…</div> : null}
           {connected ? <div className="mt-8 flex items-center gap-4">
