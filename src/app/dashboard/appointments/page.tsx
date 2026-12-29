@@ -53,8 +53,9 @@ export default function AppointmentsPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [cards, setCards] = useState<Card[]>([]);
   const [busy, setBusy] = useState(false);
+  const [audioOptions, setAudioOptions] = useState({ duration_presets: [25, 30, 45, 60], custom_duration_min: 5, custom_duration_max: 240 });
 
-  const audioDurations = [25, 30, 45, 60].map((minutes) => ({ minutes, health: 0 }));
+  const audioDurations = audioOptions.duration_presets.map((minutes) => ({ minutes, health: 0 }));
   const prices = kind === "audio" ? audioDurations : PHYSICAL_PRICES;
   const isUnlimited = kind === "audio" && slot === "unlimited";
   const price = kind === "audio"
@@ -90,6 +91,9 @@ export default function AppointmentsPage() {
   useEffect(() => {
     const supabase = createClient();
     if (!supabase) return;
+    supabase.rpc("sh_call_booking_options").then(({ data }) => {
+      if (data) setAudioOptions((current) => ({ ...current, ...(data as typeof current) }));
+    });
     supabase.auth.getUser().then(({ data }) => {
       if (!data.user) return;
       setUid(data.user.id);
@@ -113,8 +117,8 @@ export default function AppointmentsPage() {
       toast("Choose a date and time first.");
       return;
     }
-    if (kind === "audio" && !isUnlimited && (!Number.isInteger(price.minutes) || price.minutes < 5 || price.minutes > 240)) {
-      toast("Enter a custom call duration between 5 and 240 minutes.");
+    if (kind === "audio" && !isUnlimited && (!Number.isInteger(price.minutes) || price.minutes < audioOptions.custom_duration_min || price.minutes > audioOptions.custom_duration_max)) {
+      toast("Enter a custom call duration between ${audioOptions.custom_duration_min} and ${audioOptions.custom_duration_max} minutes.");
       return;
     }
     setBusy(true);
@@ -233,7 +237,7 @@ export default function AppointmentsPage() {
                   </button>
                   <label className="grid min-w-[180px] gap-1.5 text-sm">
                     Custom minutes
-                    <input type="number" min={5} max={240} step={1} value={isUnlimited || [25,30,45,60].includes(Number(slot)) ? "" : slot}
+                    <input type="number" min={audioOptions.custom_duration_min} max={audioOptions.custom_duration_max} step={1} value={isUnlimited || [25,30,45,60].includes(Number(slot)) ? "" : slot}
                       onChange={(e) => setSlot(e.target.value)} placeholder="Enter minutes"
                       className="rounded-xl border border-border bg-bg px-3 py-2.5" />
                   </label>
