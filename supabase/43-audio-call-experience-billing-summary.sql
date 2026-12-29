@@ -233,3 +233,44 @@ update public.notification_event_settings
 set in_app_enabled=true,browser_enabled=true
 where event_key='audio_call.ended';
 
+
+-- Route completed-call push notifications straight to the summary screen.
+create or replace function public.sh_emit_notification(p_user uuid,p_event_key text,p_related_id text,p_title text,p_body text)
+returns void language plpgsql security definer
+set search_path=pg_catalog,public,extensions,pg_temp
+as $$
+declare config public.notification_event_settings%rowtype;
+ destination_email text; email_enabled_for_member boolean:=false; target_url text;
+begin
+ if p_user is null or p_event_key is null then return; end if;
+ select * into config from public.notification_event_settings where event_key=p_event_key;
+ if not found then return; end if;
+ if config.in_app_enabled then
+   insert into public.notifications(user_id,title,body,event_key,related_id)
+   values(p_user,left(coalesce(p_title,'Sure Health update'),140),left(coalesce(p_body,''),800),p_event_key,p_related_id)
+   on conflict(user_id,event_key,related_id) where related_id is not null and event_key is not null do nothing;
+ end if;
+ if config.email_enabled then
+   select u.email,coalesce(pr.notify_email,true) into destination_email,email_enabled_for_member
+   from auth.users u left join public.profiles pr on pr.id=u.id where u.id=p_user;
+   if coalesce(email_enabled_for_member,false) and nullif(btrim(destination_email),'') is not null then
+     insert into public.outbound_emails(user_id,to_email,subject,body,status,event_key,related_id)
+     values(p_user,destination_email,left(coalesce(p_title,'Sure Health update'),140),left(coalesce(p_body,''),800),'queued',p_event_key,p_related_id)
+     on conflict(user_id,event_key,related_id) where user_id is not null and related_id is not null and event_key is not null do nothing;
+   end if;
+ end if;
+ if config.browser_enabled then
+   target_url:=case
+     when p_event_key='audio_call.ended' then '/calls/'||p_related_id||'/summary'
+     when p_event_key like 'audio_call.%' then '/dashboard/appointments'
+     when p_event_key like 'pharmacy.%' then '/dashboard/products'
+     when p_event_key like 'visit.%' then '/dashboard/appointments'
+     when p_event_key like 'membership.%' or p_event_key like 'care_code.%' then '/dashboard/membership'
+     when p_event_key like 'withdrawal.%' or p_event_key like 'wallet.%' then '/dashboard/wallet'
+     else '/dashboard/notifications' end;
+   insert into public.push_outbox(user_id,event_key,related_id,title,body,data,scheduled_for)
+   values(p_user,p_event_key,p_related_id,left(coalesce(p_title,'Sure Health update'),140),left(coalesce(p_body,''),800),
+     jsonb_build_object('url',target_url),now())
+   on conflict(user_id,event_key,related_id) where related_id is not null do nothing;
+ end if;
+end $$;
