@@ -198,7 +198,7 @@ export function DailyCallRoom() {
         <div ref={mountRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden" />
         <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-5 py-10 text-center">
           <div className="mb-7 grid size-28 place-items-center rounded-full border border-white/10 bg-[#1c3931] text-3xl font-semibold tracking-wide shadow-lg sm:size-36">
-            {(status.counterpart_name || "Sure Health").split(/\\s+/).map(part => part[0]).slice(0, 2).join("").toUpperCase()}
+            {(status.counterpart_name || "Sure Health").split(" ").map(part => part[0]).slice(0, 2).join("").toUpperCase()}
           </div>
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-300">Sure Health consultation</p>
           <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{status.counterpart_name || (status.is_staff ? "Member" : "Hospital clinician")}</h1>
