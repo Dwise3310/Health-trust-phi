@@ -114,7 +114,7 @@ export function DailyCallRoom() {
         showParticipantsBar: false, showPeopleButton: false, showChat: false,
         showScreenShareButton: false, showSettingsButton: false, showNetworkIndicator: false,
         showMeetingName: false, showCopyInviteLinkButton: false, showPoweredBy: false,
-        iframeStyle: { width: "100%", height: "100%", border: "0", opacity: "0.01", pointerEvents: "none" },
+        iframeStyle: { position: "absolute", width: "1px", height: "1px", border: "0", opacity: "0", pointerEvents: "none", left: "-2px", top: "-2px" },
         theme: { colors: { accent: "#176b55", accentText: "#ffffff", background: "#101c19", baseText: "#f2f6f4" } },
       });
       callRef.current = frame;
@@ -135,12 +135,14 @@ export function DailyCallRoom() {
       });
       frame.on("error", event => {
         const detail = event as { errorMsg?: string; message?: string; type?: string };
-        setJoinError(detail?.errorMsg || detail?.message || detail?.type || "The audio connection failed.");
+        const raw = detail?.errorMsg || detail?.message || detail?.type || "The audio connection failed.";
+        const lower = raw.toLowerCase();
+        setJoinError(lower.includes("permission") || lower.includes("microphone") || lower.includes("notallowed") ? "Microphone access is blocked. Allow microphone access for this site in Chrome settings, then retry." : raw);
         setJoining(false); setConnected(false);
       });
       await Promise.race([
         frame.join({ url: credentials.roomUrl, token: credentials.token }),
-        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("Connection timed out. Check microphone permission and network, then retry.")), 30000)),
+        new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("The audio service did not finish connecting. Check microphone access and your connection, then retry.")), 30000)),
       ]);
       if (!joinedRef.current) throw new Error("Daily did not confirm that you joined the room.");
     } catch (error) {
