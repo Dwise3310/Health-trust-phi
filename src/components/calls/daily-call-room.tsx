@@ -227,7 +227,7 @@ export function DailyCallRoom() {
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-200/70">Your saved billing preference</p>
               <p className="mt-2 text-lg font-semibold">{funding === "care_quota" ? "Care Quota" : "Health wallet"}</p>
               <p className="mt-1 text-sm text-white/60">{funding === "care_quota" ? quota(status.quota_remaining) + " quota points available" : money(status.health_balance) + " Health available"}</p>
-              <p className="mt-2 text-xs text-white/50">To change where future calls are billed, update Audio consultation billing on your member dashboard before booking.</p>
+              <p className="mt-2 text-xs text-white/50">To change where future calls are billed, update Audio consultation billing in the Visits tab before booking.</p>
             </div>
             <button type="button" disabled={funding === "health" ? status.health_balance <= 0 : status.quota_remaining <= 0} onClick={() => void joinCall(funding)} className="mt-1 inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-emerald-400 px-5 text-sm font-bold text-[#092019] disabled:cursor-not-allowed disabled:opacity-40"><Phone size={17} />Join consultation</button>
           </div> : null}
