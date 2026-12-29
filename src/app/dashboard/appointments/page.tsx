@@ -113,6 +113,10 @@ export default function AppointmentsPage() {
       toast("Choose a date and time first.");
       return;
     }
+    if (kind === "audio" && !isUnlimited && (!Number.isInteger(price.minutes) || price.minutes < 5 || price.minutes > 240)) {
+      toast("Enter a custom call duration between 5 and 240 minutes.");
+      return;
+    }
     setBusy(true);
     start("Booking visit");
     const { error } = await supabase.rpc("sh_book_visit", {
@@ -276,7 +280,7 @@ export default function AppointmentsPage() {
               <span className="font-semibold tabular-nums">{kind === "audio" ? "Billed while connected" : formatHealth(price?.health ?? 0)}</span>
             </div>
             <p className="mt-1 text-right text-xs text-muted">
-              {kind === "audio" ? "No upfront charge" : `about ${formatNaira(nairaFromHealth(price?.health ?? 0))`}
+              {kind === "audio" ? "No upfront charge" : `about ${formatNaira(nairaFromHealth(price?.health ?? 0))}`}
             </p>
           </div>
           <ActionButton type="submit" variant="primary" disabled={busy || !when}>
