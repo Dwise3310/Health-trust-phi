@@ -242,9 +242,9 @@ export function DailyCallRoom() {
         </div>
       </section>
 
-      {status.is_staff ? <section className="grid gap-4 rounded-2xl border border-border p-4 sm:grid-cols-2">
+      {connected ? <section className="grid gap-4 rounded-2xl border border-border p-4 sm:grid-cols-2">
         <div><h2 className="font-semibold">Invite a member</h2><p className="mt-1 text-xs text-muted">Invited members accept first, then require staff approval.</p><form onSubmit={event => void invite(event)} className="mt-3 flex gap-2"><input value={username} onChange={event => setUsername(event.target.value)} placeholder="@username" aria-label="Member username" className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 text-sm" /><button disabled={inviting || !username.trim()} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-3 text-xs font-semibold text-primary-fg disabled:opacity-50"><UserPlus size={15} />Invite</button></form></div>
-        <StaffCallControls callId={params.callId} />
+        {status.is_staff ? <StaffCallControls callId={params.callId} /> : null}
       </section> : null}
     </main>
   );
