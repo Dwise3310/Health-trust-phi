@@ -19,7 +19,7 @@ type CallStatus = {
   status: string; is_staff: boolean; participant_status: string; funding_source: string; counterpart_name?: string | null;
   duration_min: number; unlimited: boolean; started_at: string | null; ended_at: string | null;
   health_charged: number; quota_charged: number; billable_seconds: number;
-  health_balance: number; quota_remaining: number;
+  health_balance: number; quota_remaining: number; preferred_funding_source?: "health" | "care_quota";
 };
 declare global { interface Window { DailyIframe?: DailyFactory } }
 
@@ -55,6 +55,7 @@ export function DailyCallRoom() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Could not load call status.");
     setStatus(data as CallStatus);
+    if (data.preferred_funding_source === "health" || data.preferred_funding_source === "care_quota") setFunding(data.preferred_funding_source);
     if ((data.status === "ended" || data.participant_status === "removed") && !endingRef.current) {
       endingRef.current = true;
       if (callRef.current) await callRef.current.leave().catch(() => undefined);
@@ -219,14 +220,13 @@ export function DailyCallRoom() {
             </div> : null}
           </div> : null}
           {joinError ? <div className="mt-6 max-w-md rounded-2xl border border-red-300/20 bg-red-400/10 px-4 py-3 text-sm text-red-100">{joinError}</div> : null}
-          {!connected && !joining && !status.is_staff ? <div className="mt-8 grid w-full max-w-sm gap-3 rounded-3xl border border-white/10 bg-white/[0.06] p-4 text-left">
-            <div><p className="text-sm font-semibold">Choose how to pay</p><p className="mt-1 text-xs text-white/60">Only the selected balance will be charged. You can use one source for this call.</p></div>
-            <button type="button" onClick={() => setFunding("health")} className={"flex min-h-14 items-center justify-between rounded-2xl border px-4 text-left " + (funding === "health" ? "border-emerald-300 bg-emerald-300/10" : "border-white/10 bg-black/10")}>
-              <span className="flex items-center gap-3"><Wallet size={18} /><span><span className="block text-sm font-semibold">Health wallet</span><span className="block text-xs text-white/55">{money(status.health_balance)} Health available</span></span></span><span className={"size-4 rounded-full border " + (funding === "health" ? "border-emerald-300 bg-emerald-300" : "border-white/40")} />
-            </button>
-            <button type="button" onClick={() => setFunding("care_quota")} className={"flex min-h-14 items-center justify-between rounded-2xl border px-4 text-left " + (funding === "care_quota" ? "border-emerald-300 bg-emerald-300/10" : "border-white/10 bg-black/10")}>
-              <span className="flex items-center gap-3"><Activity size={18} /><span><span className="block text-sm font-semibold">Care Quota</span><span className="block text-xs text-white/55">{quota(status.quota_remaining)} points available</span></span></span><span className={"size-4 rounded-full border " + (funding === "care_quota" ? "border-emerald-300 bg-emerald-300" : "border-white/40")} />
-            </button>
+          {!connected && !joining && !status.is_staff ? <div className="mt-8 grid w-full max-w-sm gap-3 rounded-3xl border border-white/10 bg-white/[0.06] p-5 text-left">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-200/70">Your saved billing preference</p>
+              <p className="mt-2 text-lg font-semibold">{funding === "care_quota" ? "Care Quota" : "Health wallet"}</p>
+              <p className="mt-1 text-sm text-white/60">{funding === "care_quota" ? quota(status.quota_remaining) + " quota points available" : money(status.health_balance) + " Health available"}</p>
+              <p className="mt-2 text-xs text-white/50">To change where future calls are billed, update Audio consultation billing on your member dashboard before booking.</p>
+            </div>
             <button type="button" disabled={funding === "health" ? status.health_balance <= 0 : status.quota_remaining <= 0} onClick={() => void joinCall(funding)} className="mt-1 inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-emerald-400 px-5 text-sm font-bold text-[#092019] disabled:cursor-not-allowed disabled:opacity-40"><Phone size={17} />Join consultation</button>
           </div> : null}
           {joining ? <div className="mt-7 inline-flex items-center gap-2 text-sm text-white/70"><LoaderCircle size={17} className="animate-spin" />Connecting your microphone…</div> : null}
