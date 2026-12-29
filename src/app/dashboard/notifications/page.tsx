@@ -312,7 +312,7 @@ function BrowserNotificationsControl({
 
       if (saveError) throw new Error(saveError.message);
       await registration.showNotification("Browser notifications enabled", {
-        body: "Sure Health can now send approved account updates and 30-minute audio call reminders.",
+        body: "Sure Health can now send account updates, pre-call reminders and call-start alerts to this device.",
         tag: "sure-health-notifications-enabled",
         data: { url: "/dashboard/notifications" },
       });
@@ -360,7 +360,7 @@ function BrowserNotificationsControl({
       <div className="min-w-0">
         <h2 className="font-semibold">Browser notifications</h2>
         <p className="mt-1 text-sm leading-relaxed text-muted">
-          Receive important Sure Health updates and a reminder 30 minutes before a scheduled audio call, even when this page is closed. Permission is requested only when you enable it.
+          Receive important Sure Health updates and an audio-call alert after 80% of the booking wait has elapsed, even when Chrome is closed. Enable this on every device you want notified.
         </p>
         {state === "denied" ? (
           <p className="mt-2 text-xs text-muted">Notifications are blocked by your browser. Open this site’s permissions in browser settings, allow notifications, then try again.</p>
