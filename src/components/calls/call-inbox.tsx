@@ -18,6 +18,7 @@ export function CallInbox() {
   const [calls, setCalls] = useState<ActiveCall[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const seenCalls = useRef<Set<string>>(new Set());
+  const hasLoaded = useRef(false);
   const load = useCallback(async () => {
     const supabase = createClient();
     if (!supabase) return;
@@ -29,15 +30,16 @@ export function CallInbox() {
     const nextCalls = Array.isArray(callData) ? callData as ActiveCall[] : [];
     for (const call of nextCalls) {
       if (!seenCalls.current.has(call.call_id)) {
-        const alreadyLoaded = seenCalls.current.size > 0;
+        const alreadyLoaded = hasLoaded.current;
         seenCalls.current.add(call.call_id);
-        if (alreadyLoaded) toast("Your clinician has joined. Your audio consultation is ready.");
+        if (alreadyLoaded) toast("Your clinician has joined. Your clinician is in the audio room.");
         if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
           new Notification("Sure Health · Audio consultation ready", { body: "Your clinician has entered the private audio room. Tap to join." });
         }
       }
     }
     setCalls(nextCalls);
+    hasLoaded.current = true;
   }, []);
   useEffect(() => {
     void load();
@@ -82,7 +84,7 @@ export function CallInbox() {
         <div key={call.call_id} className="flex flex-wrap items-center justify-between gap-3 border-l-2 border-primary bg-surface px-4 py-3">
           <div className="flex items-center gap-3"><Phone className="text-primary" size={18} /><div>
             <p className="text-sm font-semibold">Your audio consultation is ready</p>
-            <p className="mt-1 text-xs text-muted">{call.unlimited ? "No preset duration" : String(call.duration_min) + " minutes reserved"} · charged only while connected</p>
+            <p className="mt-1 text-xs text-muted">{call.unlimited ? "No preset duration" : String(call.duration_min) + " minutes reserved"} · Join now · charges apply only while connected</p>
             <p className="mt-1 text-xs tabular-nums text-muted">Balance {Number(call.health_balance).toFixed(2)} Health · call charges {Number(call.health_charged).toFixed(2)} Health / {Number(call.quota_charged).toFixed(3)} quota</p>
           </div></div>
           <Link href={"/calls/" + call.call_id} className="rounded-full bg-primary px-4 py-2 text-xs font-semibold text-primary-fg">Join call</Link>
