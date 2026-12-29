@@ -10,6 +10,7 @@ export const ADMIN_NAV = [
   { id: "patients", label: "Patients", perm: "patients.view" },
   { id: "roles", label: "Roles", perm: "roles.manage" },
   { id: "notifications", label: "Notifications", perm: "notifications.manage" },
+  { id: "calls", label: "Call Settings", perm: "calls.manage" },
   { id: "logo", label: "Logo", perm: "branding.manage" },
   { id: "audit", label: "Audit", perm: "audit.view" },
 ] as const;
@@ -28,6 +29,7 @@ export const ADMIN_PERMISSIONS: { id: string; label: string }[] = [
   { id: "patients.view", label: "Patient folders" },
   { id: "records.write", label: "Write the chart" },
   { id: "notifications.manage", label: "Notification settings" },
+  { id: "calls.manage", label: "Audio call pricing and controls" },
   { id: "branding.manage", label: "Logo" },
   { id: "audit.view", label: "Audit log" },
 ];
