@@ -220,7 +220,15 @@ export default function AppointmentsPage() {
                 <>
                   <button type="button" aria-pressed={isUnlimited} onClick={() => setSlot("unlimited")}
                     className={`rounded-xl border px-4 py-3 text-left transition-colors ${isUnlimited ? "border-primary bg-primary/10" : "border-border"}`}>
-                    <span className="block font-semibold">Unlimited</span>
+                    <span className="flex items-center gap-2">
+                      <span className="block font-semibold">Unlimited</span>
+                      <details className="relative">
+                        <summary aria-label="About unlimited calls" className="grid size-5 cursor-pointer list-none place-items-center rounded-full border border-border text-xs font-semibold text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">?</summary>
+                        <span className="absolute left-0 top-7 z-20 w-64 rounded-lg border border-border bg-bg p-3 text-xs leading-relaxed text-fg shadow-lg">
+                          No preset time limit. You remain connected until you leave, the admin ends the call, or your Health balance runs out. You are charged at your tier's rate while connected.
+                        </span>
+                      </details>
+                    </span>
                     <span className="mt-1 block text-sm text-muted">No preset duration · charged while connected</span>
                   </button>
                   <label className="grid min-w-[180px] gap-1.5 text-sm">
