@@ -6,7 +6,7 @@ import { ArrowLeft, Clock3, LoaderCircle, Mic, MicOff, Phone, PhoneOff, ShieldCh
 import { useToast } from "@/components/toast";
 import { StaffCallControls } from "@/components/calls/staff-call-controls";
 
-type DailyParticipant = { user_name?: string; local?: boolean; audio?: boolean };
+type DailyParticipant = { user_name?: string; local?: boolean; audio?: boolean; session_id?: string };
 type DailyCall = {
   join(options: { url: string; token: string; startVideoOff: boolean }): Promise<unknown>;
   leave(): Promise<void>;
@@ -36,6 +36,7 @@ export function DailyCallRoom() {
   const router = useRouter();
   const { toast } = useToast();
   const callRef = useRef<DailyCall | null>(null);
+  const remoteAudioRef = useRef<HTMLDivElement>(null);
   const joinedRef = useRef(false);
   const endingRef = useRef(false);
   const [status, setStatus] = useState<CallStatus | null>(null);
@@ -124,7 +125,7 @@ export function DailyCallRoom() {
       const credentials = await response.json();
       if (!response.ok) throw new Error(credentials.error || "Could not access the audio room.");
       const Daily = await loadDailySdk();
-      call = Daily.createCallObject({ subscribeToTracksAutomatically: true });
+      call = Daily.createCallObject({ audioSource: true, videoSource: false, subscribeToTracksAutomatically: true });
       callRef.current = call;
       const joinedPromise = new Promise<void>(resolve => { resolveJoined = resolve; });
 
@@ -157,6 +158,28 @@ export function DailyCallRoom() {
       call.on("participant-joined", updateParticipants);
       call.on("participant-left", updateParticipants);
       call.on("participant-updated", updateParticipants);
+      call.on("track-started", event => {
+        const media = event as { participant?: DailyParticipant; track?: MediaStreamTrack; type?: string };
+        if (media.type !== "audio" || media.participant?.local || !media.track || !remoteAudioRef.current) return;
+        const key = media.participant.session_id || "remote";
+        let audio = remoteAudioRef.current.querySelector('[data-session="' + key + '"]') as HTMLAudioElement | null;
+        if (!audio) {
+          audio = document.createElement("audio");
+          audio.dataset.session = key;
+          audio.autoplay = true;
+          audio.playsInline = true;
+          audio.setAttribute("aria-label", "Clinician audio");
+          remoteAudioRef.current.appendChild(audio);
+        }
+        audio.srcObject = new MediaStream([media.track]);
+        void audio.play().catch(() => setJoinError("Speaker playback was blocked. Tap the screen once and retry audio."));
+      });
+      call.on("track-stopped", event => {
+        const media = event as { participant?: DailyParticipant; type?: string };
+        if (media.type !== "audio" || !media.participant?.session_id || !remoteAudioRef.current) return;
+        const audio = remoteAudioRef.current.querySelector('[data-session="' + media.participant.session_id + '"]');
+        audio?.remove();
+      });
       call.on("left-meeting", () => {
         if (!joinedRef.current || endingRef.current) return;
         joinedRef.current = false; setConnected(false);
@@ -236,13 +259,14 @@ export function DailyCallRoom() {
       </header>
 
       <section className="relative flex min-h-[68vh] flex-col overflow-hidden rounded-[2rem] bg-[#0b1714] text-white shadow-xl">
+        <div ref={remoteAudioRef} aria-label="Remote audio streams" className="sr-only" />
         <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-5 py-10 text-center">
           <div className="mb-7 grid size-28 place-items-center rounded-full border border-white/10 bg-[#1c3931] text-3xl font-semibold tracking-wide shadow-lg sm:size-36">
             {(status.counterpart_name || "Sure Health").split(" ").map(part => part[0]).slice(0, 2).join("").toUpperCase()}
           </div>
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-300">Sure Health consultation</p>
           <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{status.counterpart_name || (status.is_staff ? "Member" : "Hospital clinician")}</h1>
-          <p className="mt-1 text-sm text-white/65">{connected ? (remoteCount > 0 ? "In consultation" : "Waiting for participant") : joining ? "Connecting…" : status.is_staff ? "Joining the consultation" : "Your clinician is waiting"}</p>
+          <p className="mt-1 text-sm text-white/65">{connected ? (remoteCount > 0 ? "In consultation" : "Waiting for participant") : joining ? "Connecting…" : status.is_staff ? "Ready to join the consultation" : "Your clinician is waiting"}</p>
           <p className="mt-2 inline-flex items-center gap-2 text-sm text-white/65"><Users size={15} />{connected ? (remoteCount > 0 ? "Connected with " + remoteCount + " other participant(s)" : "You are connected") : "Private audio room"}</p>
           {connected ? <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             {!status.is_staff && status.unlimited ? <div className="min-w-44 rounded-2xl border border-emerald-200/20 bg-emerald-200/10 px-5 py-4 text-left">
