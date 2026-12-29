@@ -14,6 +14,7 @@ import { formatHealth, formatNaira } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import { downloadSlip, printSlip, type SlipRow } from "@/lib/slips";
 import { PharmacyOrderReceiptActions } from "@/components/pharmacy-order-receipt-actions";
+import { CallSettingsPane } from "@/components/admin/call-settings-pane";
 import { loadZXingBrowser } from "@/lib/zxing-browser";
 import {
   downloadFinancialRecord,
@@ -373,6 +374,7 @@ export function AdminDesk({ status, onSignOut }: { status: AdminStatus; onSignOu
           {section === "patients" ? <PatientsPane /> : null}
           {section === "roles" ? <RolesPane superAdmin={Boolean(status.super)} /> : null}
           {section === "notifications" ? <NotificationsPane /> : null}
+          {section === "calls" ? <CallSettingsPane /> : null}
           {section === "logo" ? <LogoPane /> : null}
           {section === "audit" ? <AuditPane /> : null}
         </div>
