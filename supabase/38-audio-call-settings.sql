@@ -262,3 +262,23 @@ $function$;
 
 revoke all on function public.sh_call_public_rates() from public;
 grant execute on function public.sh_call_public_rates() to anon, authenticated;
+
+
+create or replace function public.sh_call_booking_options()
+returns json
+language sql
+stable
+security definer
+set search_path = pg_catalog, public, extensions, pg_temp
+as $function$
+  select json_build_object(
+    'duration_presets',s.duration_presets,
+    'custom_duration_min',s.custom_duration_min,
+    'custom_duration_max',s.custom_duration_max
+  )
+  from public.call_system_settings s
+  where s.id=1;
+$function$;
+
+revoke all on function public.sh_call_booking_options() from public;
+grant execute on function public.sh_call_booking_options() to authenticated;
