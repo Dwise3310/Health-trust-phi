@@ -191,8 +191,10 @@ begin
    'duration_seconds',case when ap.participant_role='staff' then greatest(0,extract(epoch from (coalesce(ap.left_at,c.ended_at,now())-coalesce(ap.joined_at,c.started_at)))) else ap.billable_seconds end,'health_spent',ap.health_charged,'quota_spent',ap.quota_charged))
  into result from public.audio_call_participants ap join public.profiles pr on pr.id=ap.user_id
  where ap.call_id=c.id and (staff or ap.user_id=auth.uid());
- return json_build_object('call_id',c.id,'appointment_id',c.appointment_id,'status',c.status,
-   'started_at',c.started_at,'ended_at',c.ended_at,'end_reason',c.end_reason,
+ return json_build_object('call_id',c.id,'appointment_id',c.appointment_id,
+   'status',case when p.status='left' and c.status<>'ended' then 'completed for you' else c.status end,
+   'started_at',c.started_at,'ended_at',coalesce(c.ended_at,p.left_at),
+   'end_reason',coalesce(c.end_reason,case when p.status='left' then 'You left the call' else null end),
    'participants',coalesce(result,'[]'::json));
 end $$;
 
