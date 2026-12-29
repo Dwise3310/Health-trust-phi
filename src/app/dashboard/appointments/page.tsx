@@ -1,6 +1,6 @@
 "use client";
 
-import { Phone, Stethoscope } from "lucide-react";
+import { Activity, Phone, Stethoscope, Wallet } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { ActionButton } from "@/components/action-button";
 import { useLoading } from "@/components/loading-provider";
@@ -37,6 +37,7 @@ type Kind = "physical" | "audio";
 
 const VISIT_LABEL: Record<string, string> = {
   open: "Waiting on reception",
+  scheduled: "Scheduled · awaiting confirmation",
   confirmed: "Confirmed",
   done: "Done",
   cancelled: "Cancelled",
@@ -54,6 +55,11 @@ export default function AppointmentsPage() {
   const [cards, setCards] = useState<Card[]>([]);
   const [busy, setBusy] = useState(false);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [callFunding, setCallFunding] = useState<"health" | "care_quota">("health");
+  const [healthBalance, setHealthBalance] = useState(0);
+  const [quotaBalance, setQuotaBalance] = useState(0);
+  const [savingFunding, setSavingFunding] = useState(false);
+  const [fundingMessage, setFundingMessage] = useState("");
   const [audioOptions, setAudioOptions] = useState({ duration_presets: [25, 30, 45, 60], custom_duration_min: 5, custom_duration_max: 240 });
 
   const audioDurations = audioOptions.duration_presets.map((minutes) => ({ minutes, health: 0 }));
@@ -66,12 +72,16 @@ export default function AppointmentsPage() {
   async function load(userId: string) {
     const supabase = createClient();
     if (!supabase) return;
-    const { data: a } = await supabase
-      .from("appointments")
-      .select("id, visit_id, kind, duration_min, scheduled_at, health_cost, status")
-      .eq("user_id", userId)
-      .order("scheduled_at", { ascending: false });
+    const [{ data: a }, { data: profile }, { data: wallet }, { data: subscription }] = await Promise.all([
+      supabase.from("appointments").select("id, visit_id, kind, duration_min, scheduled_at, health_cost, status").eq("user_id", userId).order("scheduled_at", { ascending: false }),
+      supabase.from("profiles").select("audio_call_funding_source").eq("id", userId).maybeSingle(),
+      supabase.from("wallets").select("health_balance").eq("user_id", userId).maybeSingle(),
+      supabase.from("subscriptions").select("quota_remaining").eq("user_id", userId).eq("active", true).gt("expires_at", new Date().toISOString()).order("started_at", { ascending: false }).limit(1).maybeSingle(),
+    ]);
     setBookings((a as Booking[]) || []);
+    setCallFunding(profile?.audio_call_funding_source === "care_quota" ? "care_quota" : "health");
+    setHealthBalance(Number(wallet?.health_balance || 0));
+    setQuotaBalance(Number(subscription?.quota_remaining || 0));
     const withCode = await supabase
       .from("appointment_cards")
       .select("id, card_type, health_cost, status, created_at, public_code")
@@ -144,7 +154,7 @@ export default function AppointmentsPage() {
   }
 
   async function cancelVisit(booking: Booking) {
-    if (booking.status !== "open" || cancellingId !== null) return;
+    if (!["open", "scheduled"].includes(booking.status) || cancellingId !== null) return;
     if (!window.confirm("Cancel this visit request? Only unconfirmed visits can be cancelled.")) return;
     const supabase = createClient();
     if (!supabase) return;
@@ -154,6 +164,16 @@ export default function AppointmentsPage() {
     if (error) { toast(error.message); return; }
     toast("Visit request cancelled.");
     if (uid) void load(uid);
+  }
+
+  async function saveFunding(source: "health" | "care_quota") {
+    const supabase = createClient();
+    if (!supabase || savingFunding || source === callFunding) return;
+    setSavingFunding(true); setFundingMessage("");
+    const { error } = await supabase.rpc("sh_set_call_funding_preference", { p_source: source });
+    setSavingFunding(false);
+    if (error) { setFundingMessage(error.message); return; }
+    setCallFunding(source); setFundingMessage("Payment preference saved.");
   }
 
   async function buy(type: "normal" | "vip") {
@@ -182,6 +202,24 @@ export default function AppointmentsPage() {
         Physical time is priced by the minute. Audio calls stay inside this app. Prime members are
         called first if two bookings collide.
       </PageHeader>
+      <section className="grid gap-4 rounded-2xl border border-border p-5">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Audio consultation billing</p>
+          <h2 className="mt-1 text-xl font-semibold">Choose your call payment source</h2>
+          <p className="mt-1 text-sm text-muted">This preference is saved to your account and used for future audio consultations. Only the selected balance is charged while you are connected.</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button type="button" aria-pressed={callFunding === "health"} disabled={savingFunding} onClick={() => void saveFunding("health")} className={"flex min-h-16 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors " + (callFunding === "health" ? "border-primary bg-primary/10" : "border-border hover:border-primary/50")}>
+            <span className="flex items-center gap-3"><Wallet className="size-5 text-primary"/><span><span className="block text-sm font-semibold">Health wallet</span><span className="block text-xs text-muted">{formatHealth(healthBalance)} available</span></span></span>
+            <span className={"size-4 rounded-full border " + (callFunding === "health" ? "border-primary bg-primary" : "border-muted")}/>
+          </button>
+          <button type="button" aria-pressed={callFunding === "care_quota"} disabled={savingFunding || quotaBalance <= 0} onClick={() => void saveFunding("care_quota")} className={"flex min-h-16 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 " + (callFunding === "care_quota" ? "border-primary bg-primary/10" : "border-border hover:border-primary/50")}>
+            <span className="flex items-center gap-3"><Activity className="size-5 text-primary"/><span><span className="block text-sm font-semibold">Care Quota</span><span className="block text-xs text-muted">{quotaBalance.toFixed(2)} points available</span></span></span>
+            <span className={"size-4 rounded-full border " + (callFunding === "care_quota" ? "border-primary bg-primary" : "border-muted")}/>
+          </button>
+        </div>
+        <p aria-live="polite" className="text-xs text-muted">{savingFunding ? "Saving preference…" : fundingMessage || "Your selected source will be used for future calls. Staff accounts are never billed."}</p>
+      </section>
 
       <form onSubmit={onSubmit} className="grid gap-6 lg:grid-cols-[1fr_300px] lg:items-start">
         <div className="grid gap-6">
@@ -308,7 +346,7 @@ export default function AppointmentsPage() {
             <p className="mt-1 text-right text-xs text-muted">
               {kind === "audio" ? "No upfront charge" : `about ${formatNaira(nairaFromHealth(price?.health ?? 0))}`}
             </p>
-            {kind === "audio" ? <p className="mt-2 text-xs text-muted">Payment source is selected and saved from your member dashboard under Audio consultation billing.</p> : null}
+            {kind === "audio" ? <p className="mt-2 text-xs text-muted">Payment source is selected and saved above in Audio consultation billing.</p> : null}
           </div>
           <ActionButton type="submit" variant="primary" disabled={busy || !when}>
             {busy ? "Booking" : "Confirm booking"}
@@ -335,7 +373,7 @@ export default function AppointmentsPage() {
                 </div>
                 <div className="flex items-center gap-3">
                   <StatusChip label={VISIT_LABEL[b.status] || b.status} tone={statusTone(b.status)} />
-                  {b.status === "open" ? (
+                  {["open", "scheduled"].includes(b.status) ? (
                     <ActionButton type="button" variant="secondary" disabled={cancellingId === b.id} onClick={() => void cancelVisit(b)}>
                       {cancellingId === b.id ? "Cancelling…" : "Cancel request"}
                     </ActionButton>
