@@ -308,6 +308,7 @@ export default function AppointmentsPage() {
             <p className="mt-1 text-right text-xs text-muted">
               {kind === "audio" ? "No upfront charge" : `about ${formatNaira(nairaFromHealth(price?.health ?? 0))}`}
             </p>
+            {kind === "audio" ? <p className="mt-2 text-xs text-muted">Payment source is selected and saved from your member dashboard under Audio consultation billing.</p> : null}
           </div>
           <ActionButton type="submit" variant="primary" disabled={busy || !when}>
             {busy ? "Booking" : "Confirm booking"}
