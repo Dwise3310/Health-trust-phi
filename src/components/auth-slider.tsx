@@ -126,7 +126,7 @@ export function AuthSlider() {
   }
 
   async function verifyCode(code: string) {
-    if (!supabase) return code === demoCode;
+    if (!supabase) return false;
     const { error } = await supabase.auth.verifyOtp({
       email: upEmail.trim(),
       token: code,
