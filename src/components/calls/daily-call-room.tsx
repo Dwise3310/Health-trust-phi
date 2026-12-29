@@ -55,7 +55,7 @@ export function DailyCallRoom() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Could not load call status.");
     setStatus(data as CallStatus);
-    if (data.status === "ended" && !endingRef.current) {
+    if ((data.status === "ended" || data.participant_status === "removed") && !endingRef.current) {
       endingRef.current = true;
       if (callRef.current) await callRef.current.leave().catch(() => undefined);
       router.replace("/calls/" + params.callId + "/summary");
