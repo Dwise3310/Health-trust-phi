@@ -1002,6 +1002,21 @@ function QueuePane({ kind }: { kind: string }) {
     }
   }
 
+
+  async function startAudioCallFromQueue(visitId: string) {
+    try {
+      const matches = await rpc<VisitSearchRow[]>("sh_admin_visit_search", {
+        p_query: visitId,
+        p_status: "all",
+      });
+      const appointment = matches.find((item) => item.visit_id === visitId && item.kind === "audio");
+      if (!appointment) throw new Error("Could not find this audio appointment. Refresh the Visits queue and try again.");
+      await startAudioCall(appointment.appointment_id);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not find the audio appointment.");
+    }
+  }
+
   return (
     <section className="grid gap-4">
       <div>
@@ -1127,6 +1142,15 @@ function QueuePane({ kind }: { kind: string }) {
                 {kind === "visit" && row.status === "open" ? (
                   <button type="button" className="text-sm font-semibold text-primary" onClick={() => void act(row.id, "confirmed")}>
                     Confirm
+                  </button>
+                ) : null}
+                {kind === "visit" && row.title.toLowerCase().includes("audio") && row.status === "confirmed" && row.visit_id ? (
+                  <button
+                    type="button"
+                    className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-fg shadow-sm transition hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                    onClick={() => void startAudioCallFromQueue(row.visit_id!)}
+                  >
+                    Start audio call
                   </button>
                 ) : null}
                 {kind === "pharmacy" ? (
