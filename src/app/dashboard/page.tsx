@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { Activity, ArrowRight, Wallet } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { NavLink } from "@/components/nav-link";
 import { TIERS, KIND_LABELS, type TierId } from "@/lib/constants";
@@ -18,6 +18,7 @@ type ProfileSummary = {
   address: string | null;
   next_of_kin_name: string | null;
   next_of_kin_phone: string | null;
+  audio_call_funding_source?: "health" | "care_quota" | null;
 };
 
 type Sub = {
@@ -102,6 +103,9 @@ export default function HomePage() {
   const [familyCodes, setFamilyCodes] = useState<FamilyCode[]>([]);
   const [familyCodeCount, setFamilyCodeCount] = useState(0);
   const [latestOrder, setLatestOrder] = useState<OrderSummary | null>(null);
+  const [callFunding, setCallFunding] = useState<"health" | "care_quota">("health");
+  const [savingCallFunding, setSavingCallFunding] = useState(false);
+  const [callFundingMessage, setCallFundingMessage] = useState("");
 
   useEffect(() => {
     const supabase = createClient();
@@ -126,7 +130,7 @@ export default function HomePage() {
       ] = await Promise.all([
         client
           .from("profiles")
-          .select("full_name,username,phone,date_of_birth,state_of_origin,lga,address,next_of_kin_name,next_of_kin_phone")
+          .select("full_name,username,phone,date_of_birth,state_of_origin,lga,address,next_of_kin_name,next_of_kin_phone,audio_call_funding_source")
           .eq("id", userId)
           .maybeSingle(),
         client
@@ -184,6 +188,7 @@ export default function HomePage() {
       const displayName = profileRow?.full_name || profileRow?.username || "";
       setName(displayName.trim().split(/\s+/)[0] || "");
       setProfile(profileRow);
+      setCallFunding(profileRow?.audio_call_funding_source === "care_quota" ? "care_quota" : "health");
       setBalance(Number(walletResult.data?.health_balance || 0));
       setAccountNumber(walletResult.data?.account_number || "");
       setSub((subscriptionResult.data as Sub | null) || null);
@@ -227,6 +232,16 @@ export default function HomePage() {
       alive = false;
     };
   }, []);
+
+  async function saveCallFunding(source: "health" | "care_quota") {
+    const client = createClient();
+    if (!client || savingCallFunding || source === callFunding) return;
+    setSavingCallFunding(true); setCallFundingMessage("");
+    const { error } = await client.rpc("sh_set_call_funding_preference", { p_source: source });
+    setSavingCallFunding(false);
+    if (error) { setCallFundingMessage(error.message); return; }
+    setCallFunding(source); setCallFundingMessage("Payment preference saved.");
+  }
 
   const plan = sub ? TIERS[sub.tier] : null;
   const remaining = sub ? Math.max(0, Math.min(100, Number(sub.quota_remaining))) : 0;
@@ -316,6 +331,26 @@ export default function HomePage() {
           ) : null}
         </section>
       </div>
+
+
+      <section className="grid gap-4 rounded-2xl border border-border p-5">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Audio consultation billing</p>
+          <h2 className="mt-1 text-xl font-semibold">Choose your call payment source</h2>
+          <p className="mt-1 text-sm text-muted">This preference is saved to your account and used for future audio consultations. Only the selected balance is charged while you are connected.</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button type="button" aria-pressed={callFunding === "health"} disabled={savingCallFunding} onClick={() => void saveCallFunding("health")} className={"flex min-h-16 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors " + (callFunding === "health" ? "border-primary bg-primary/10" : "border-border hover:border-primary/50")}>
+            <span className="flex items-center gap-3"><Wallet className="size-5 text-primary"/><span><span className="block text-sm font-semibold">Health wallet</span><span className="block text-xs text-muted">{formatHealth(balance)} available</span></span></span>
+            <span className={"size-4 rounded-full border " + (callFunding === "health" ? "border-primary bg-primary" : "border-muted")}/>
+          </button>
+          <button type="button" aria-pressed={callFunding === "care_quota"} disabled={savingCallFunding || !sub || Number(sub.quota_remaining) <= 0} onClick={() => void saveCallFunding("care_quota")} className={"flex min-h-16 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 " + (callFunding === "care_quota" ? "border-primary bg-primary/10" : "border-border hover:border-primary/50")}>
+            <span className="flex items-center gap-3"><Activity className="size-5 text-primary"/><span><span className="block text-sm font-semibold">Care Quota</span><span className="block text-xs text-muted">{sub ? formatNumber(Number(sub.quota_remaining)) + " points available" : "No active membership"}</span></span></span>
+            <span className={"size-4 rounded-full border " + (callFunding === "care_quota" ? "border-primary bg-primary" : "border-muted")}/>
+          </button>
+        </div>
+        <p aria-live="polite" className="text-xs text-muted">{savingCallFunding ? "Saving preference…" : callFundingMessage || "Your selected source will be used for future calls. Staff accounts are never billed."}</p>
+      </section>
 
       <div className="split">
         <section className="grid content-start gap-3">
