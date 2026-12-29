@@ -5,7 +5,7 @@ create or replace function public.sh_schedule_audio_call_reminder()
 returns trigger
 language plpgsql
 security definer
-set search_path=pg_catalog,public,extensions,pg_temp
+set search_path=pg_catalog,public,pg_temp
 as $$
 declare reminder_at timestamptz; gap interval;
 begin
@@ -15,26 +15,28 @@ begin
     return new;
   end if;
 
+  -- A status-only change (for example reception confirming the booking)
+  -- must not reset a reminder that was already delivered.
+  if tg_op='UPDATE' and old.scheduled_at is not distinct from new.scheduled_at then
+    return new;
+  end if;
+
   gap:=new.scheduled_at-new.created_at;
   reminder_at:=new.created_at+(gap*0.8);
 
-  -- Remove an obsolete queued reminder if the appointment time was edited.
-  if tg_op='UPDATE' and old.scheduled_at is distinct from new.scheduled_at then
+  if tg_op='UPDATE' then
     delete from public.push_outbox
       where user_id=new.user_id and event_key='visit.call_reminder' and related_id=new.id::text and status='queued';
   end if;
 
   insert into public.push_outbox(user_id,event_key,related_id,title,body,data,scheduled_for)
   values(
-    new.user_id,
-    'visit.call_reminder',
-    new.id::text,
+    new.user_id,'visit.call_reminder',new.id::text,
     'Your audio consultation is approaching',
     'Your Sure Health audio consultation is scheduled for '||
       to_char(new.scheduled_at at time zone 'Africa/Lagos','DD Mon YYYY, HH12:MI AM')||
       '. Open Sure Health and get ready to join.',
-    jsonb_build_object('url','/dashboard/appointments'),
-    reminder_at
+    jsonb_build_object('url','/dashboard/appointments'),reminder_at
   )
   on conflict(user_id,event_key,related_id) where related_id is not null
   do update set title=excluded.title,body=excluded.body,data=excluded.data,
