@@ -18,16 +18,16 @@ export function OtpModal({
   sendCode: () => Promise<string | null>;
   verifyCode: (code: string) => Promise<boolean>;
 }) {
-  const [digits, setDigits] = useState(["", "", "", ""]);
+  const [digits, setDigits] = useState(["", "", "", "", "", ""]);
   const [seconds, setSeconds] = useState(30);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<"idle" | "ok" | "bad">("idle");
-  const [hint, setHint] = useState("Enter the 4-digit code sent to your email");
+  const [hint, setHint] = useState("Enter the 6-digit code sent to your email");
   const refs = useRef<Array<HTMLInputElement | null>>([]);
 
   useEffect(() => {
     if (!open) return;
-    setDigits(["", "", "", ""]);
+    setDigits(["", "", "", "", "", ""]);
     setStatus("idle");
     setHint("Enter the 4-digit code sent to your email");
     setSeconds(30);
@@ -43,7 +43,7 @@ export function OtpModal({
   const code = digits.join("");
 
   async function verify() {
-    if (code.length < 4 || busy) return;
+    if (code.length < 6 || busy) return;
     setBusy(true);
     const ok = await verifyCode(code);
     setStatus(ok ? "ok" : "bad");
@@ -90,7 +90,7 @@ export function OtpModal({
                 const next = [...digits];
                 next[i] = v;
                 setDigits(next);
-                if (v && i < 3) refs.current[i + 1]?.focus();
+                if (v && i < 5) refs.current[i + 1]?.focus();
               }}
               onKeyDown={(e) => {
                 if (e.key === "Backspace" && !digits[i] && i > 0) {
@@ -102,14 +102,14 @@ export function OtpModal({
                 const pasted = e.clipboardData
                   .getData("text")
                   .replace(/\D/g, "")
-                  .slice(0, 4)
+                  .slice(0, 6)
                   .split("");
-                const next = ["", "", "", ""];
+                const next = ["", "", "", "", "", ""];
                 pasted.forEach((ch, idx) => {
                   next[idx] = ch;
                 });
                 setDigits(next);
-                refs.current[Math.min(pasted.length, 3)]?.focus();
+                refs.current[Math.min(pasted.length, 5)]?.focus();
               }}
               aria-label={`Digit ${i + 1}`}
             />
@@ -119,7 +119,7 @@ export function OtpModal({
           <ActionButton
             variant="primary"
             onClick={verify}
-            disabled={busy || code.length < 4}
+            disabled={busy || code.length < 6}
             feedback={status === "ok" ? "Email verified" : undefined}
           >
             {busy ? "Checking code..." : status === "ok" ? "Verified" : "Verify code"}
