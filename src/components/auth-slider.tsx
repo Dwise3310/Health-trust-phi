@@ -21,7 +21,7 @@ export function AuthSlider() {
   const { toast } = useToast();
   const supabase = useMemo(() => createClient(), []);
 
-  const [panel, setPanel] = useState<Panel>("in");
+  const [panel, setPanel] = useState<Panel>(() => params.get("ref") ? "up" : "in");
   const [inEmail, setInEmail] = useState("");
   const [inPassword, setInPassword] = useState("");
   const [remember, setRemember] = useState(true);
@@ -37,7 +37,7 @@ export function AuthSlider() {
   const [emailVerified, setEmailVerified] = useState(false);
   const [otpOpen, setOtpOpen] = useState(false);
   const [signupOtpRequested, setSignupOtpRequested] = useState(false);
-  const [referredBy, setReferredBy] = useState("");
+  const [referredBy, setReferredBy] = useState(() => params.get("ref")?.trim().toUpperCase() || "");
 
   const [resetEmail, setResetEmail] = useState("");
 
