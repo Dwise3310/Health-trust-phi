@@ -7,7 +7,6 @@ import { useLoading } from "@/components/loading-provider";
 import { PageHeader, StatusChip, statusTone } from "@/components/ui";
 import { useToast } from "@/components/toast";
 import {
-  CALL_PRICES,
   CARD_PRICE_HEALTH,
   PHYSICAL_PRICES,
   VIP_CARD_PRICE_HEALTH,
@@ -55,8 +54,12 @@ export default function AppointmentsPage() {
   const [cards, setCards] = useState<Card[]>([]);
   const [busy, setBusy] = useState(false);
 
-  const prices = kind === "audio" ? CALL_PRICES : PHYSICAL_PRICES;
-  const price = prices.find((p) => String(p.minutes) === slot) ?? prices[0];
+  const audioDurations = [25, 30, 45, 60].map((minutes) => ({ minutes, health: 0 }));
+  const prices = kind === "audio" ? audioDurations : PHYSICAL_PRICES;
+  const isUnlimited = kind === "audio" && slot === "unlimited";
+  const price = kind === "audio"
+    ? { minutes: isUnlimited ? 0 : Math.max(0, Number(slot) || 0), health: 0 }
+    : PHYSICAL_PRICES.find((p) => String(p.minutes) === slot) ?? PHYSICAL_PRICES[0];
 
   async function load(userId: string) {
     const supabase = createClient();
@@ -205,10 +208,25 @@ export default function AppointmentsPage() {
                     className={`rounded-xl border px-4 py-3 text-left transition-colors ${on ? "border-primary bg-primary/10" : "border-border"}`}
                   >
                     <span className="block font-semibold">{p.minutes} minutes</span>
-                    <span className="mt-1 block text-sm tabular-nums text-muted">{formatHealth(p.health)}</span>
+                    <span className="mt-1 block text-sm tabular-nums text-muted">{kind === "audio" ? "Pay while connected" : formatHealth(p.health)}</span>
                   </button>
                 );
               })}
+              {kind === "audio" ? (
+                <>
+                  <button type="button" aria-pressed={isUnlimited} onClick={() => setSlot("unlimited")}
+                    className={`rounded-xl border px-4 py-3 text-left transition-colors ${isUnlimited ? "border-primary bg-primary/10" : "border-border"}`}>
+                    <span className="block font-semibold">Unlimited</span>
+                    <span className="mt-1 block text-sm text-muted">No preset duration · charged while connected</span>
+                  </button>
+                  <label className="grid min-w-[180px] gap-1.5 text-sm">
+                    Custom minutes
+                    <input type="number" min={5} max={240} step={1} value={isUnlimited || [25,30,45,60].includes(Number(slot)) ? "" : slot}
+                      onChange={(e) => setSlot(e.target.value)} placeholder="Enter minutes"
+                      className="rounded-xl border border-border bg-bg px-3 py-2.5" />
+                  </label>
+                </>
+              ) : null}
             </div>
           </section>
 
@@ -245,7 +263,7 @@ export default function AppointmentsPage() {
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-muted">Length</dt>
-              <dd className="font-semibold">{price?.minutes} minutes</dd>
+              <dd className="font-semibold">{isUnlimited ? "Unlimited" : `${price?.minutes} minutes`}</dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-muted">When</dt>
@@ -255,10 +273,10 @@ export default function AppointmentsPage() {
           <div className="border-t border-border pt-4">
             <div className="flex items-baseline justify-between">
               <span className="text-sm text-muted">Cost</span>
-              <span className="font-semibold tabular-nums">{formatHealth(price?.health ?? 0)}</span>
+              <span className="font-semibold tabular-nums">{kind === "audio" ? "Billed while connected" : formatHealth(price?.health ?? 0)}</span>
             </div>
             <p className="mt-1 text-right text-xs text-muted">
-              about {formatNaira(nairaFromHealth(price?.health ?? 0))}
+              {kind === "audio" ? "No upfront charge" : `about ${formatNaira(nairaFromHealth(price?.health ?? 0))`}
             </p>
           </div>
           <ActionButton type="submit" variant="primary" disabled={busy || !when}>
