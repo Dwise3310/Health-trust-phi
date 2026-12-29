@@ -161,7 +161,12 @@ begin
  select quota_remaining into quota from public.subscriptions where user_id=auth.uid() and active and expires_at>now() order by expires_at desc limit 1;
  return json_build_object('call_id',c.id,'status',c.status,'duration_min',a.duration_min,
    'unlimited',coalesce(a.audio_unlimited,false),'started_at',c.started_at,'ended_at',c.ended_at,
-   'end_reason',c.end_reason,'is_staff',staff,'participant_status',p.status,
+   'end_reason',c.end_reason,'is_staff',staff,
+   'counterpart_name',(select coalesce(pr.full_name,pr.username,case when other.participant_role='staff' then 'Hospital clinician' else 'Member' end)
+     from public.audio_call_participants other join public.profiles pr on pr.id=other.user_id
+     where other.call_id=c.id and other.user_id<>auth.uid() and other.status='joined'
+     order by other.joined_at limit 1),
+   'participant_status',p.status,
    'funding_source',p.funding_source,'health_charged',coalesce(p.health_charged,0),
    'quota_charged',coalesce(p.quota_charged,0),'billable_seconds',coalesce(p.billable_seconds,0),
    'health_balance',coalesce(balance,0),'quota_remaining',coalesce(quota,0),
