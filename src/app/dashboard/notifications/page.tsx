@@ -1,6 +1,7 @@
 "use client";
 
 import { Bell, CheckCheck, MailOpen } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/ui";
 import { useToast } from "@/components/toast";
@@ -11,6 +12,7 @@ type Notice = {
   title: string;
   body: string;
   event_key: string | null;
+  related_id: string | null;
   read_at: string | null;
   created_at: string;
 };
@@ -44,7 +46,7 @@ export default function NotificationsPage() {
     setLoading(true);
     const { data, error } = await supabase
       .from("notifications")
-      .select("id,title,body,event_key,read_at,created_at")
+      .select("id,title,body,event_key,related_id,read_at,created_at")
       .eq("user_id", uid)
       .order("created_at", { ascending: false })
       .limit(100);
@@ -180,10 +182,10 @@ export default function NotificationsPage() {
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-semibold">{item.title}</h2>
+                  <h2 className="font-semibold">{item.event_key === "audio_call.ended" && item.related_id ? <Link className="hover:text-primary" href={"/calls/" + item.related_id + "/summary"}>{item.title}</Link> : item.title}</h2>
                   {!item.read_at ? <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">New</span> : null}
                 </div>
-                <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-muted">{item.body}</p>
+                <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-muted">{item.body}</p>{item.event_key === "audio_call.ended" && item.related_id ? <Link className="mt-1 inline-block text-xs font-semibold text-primary" href={"/calls/" + item.related_id + "/summary"}>View call summary →</Link> : null}
                 <p className="mt-2 text-xs text-muted">{formatNoticeDate(item.created_at)}</p>
               </div>
               {!item.read_at ? (
