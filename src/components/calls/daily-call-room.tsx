@@ -163,10 +163,10 @@ export function DailyCallRoom() {
       <section className="grid min-h-[60vh] gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="relative min-h-[55vh] overflow-hidden rounded-2xl border border-border bg-[#101c19]">
           <div ref={mountRef} className="absolute inset-0" />
-          {(loading || joining) && !ended ? (
-            <div className="absolute inset-0 grid place-content-center gap-3 bg-[#101c19] text-center text-white">
-              <LoaderCircle className="mx-auto animate-spin" size={26} />
-              <p className="text-sm">{joining ? "Connecting your microphone…" : "Preparing secure audio room…"}</p>
+          {(loading || joining) && !ended && !joinError ? (
+            <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-center justify-center gap-2 rounded-lg bg-[#101c19]/90 px-3 py-2 text-center text-xs text-white shadow-sm">
+              <LoaderCircle className="animate-spin" size={15} />
+              <span>{joining ? "Connecting to the secure audio room…" : "Preparing secure audio room…"}</span>
             </div>
           ) : null}
           {joinError && !ended ? (
