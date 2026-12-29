@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy } from "lucide-react";
+import { Copy, Share2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/ui";
 import { useToast } from "@/components/toast";
@@ -94,6 +94,10 @@ export default function ReferralDashPage() {
     };
   }, [toast]);
 
+  const referralLink = typeof window !== "undefined" && code
+    ? `${window.location.origin}/login?ref=${encodeURIComponent(code)}`
+    : "";
+
   async function copy() {
     if (!code) return;
     try {
@@ -101,6 +105,33 @@ export default function ReferralDashPage() {
       toast("Referral code copied");
     } catch {
       toast(code);
+    }
+  }
+
+  async function copyLink() {
+    if (!referralLink) return;
+    try {
+      await navigator.clipboard.writeText(referralLink);
+      toast("Referral link copied");
+    } catch {
+      toast(referralLink);
+    }
+  }
+
+  async function shareLink() {
+    if (!referralLink) return;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: "Join Sure Health",
+          text: "Join Sure Health using my referral link.",
+          url: referralLink,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.name !== "AbortError") await copyLink();
+      }
+    } else {
+      await copyLink();
     }
   }
 
@@ -118,6 +149,24 @@ export default function ReferralDashPage() {
           </p>
           <button type="button" className="copy-btn" onClick={copy} aria-label="Copy referral code">
             <Copy className="size-3.5" />
+          </button>
+        </div>
+      </section>
+
+      <section className="grid gap-3 border-t border-border pt-8">
+        <div className="grid gap-1">
+          <h2 className="text-lg font-semibold">Your referral link</h2>
+          <p className="text-sm text-muted">Share this link. It opens account creation with your referral code already filled in.</p>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="min-w-0 flex-1 rounded-xl border border-border px-3 py-3">
+            <p className="break-all text-sm">{referralLink || "Preparing your referral link…"}</p>
+          </div>
+          <button type="button" className="copy-btn inline-flex items-center justify-center gap-2 px-4 py-3" onClick={copyLink} disabled={!referralLink}>
+            <Copy className="size-4" /> Copy link
+          </button>
+          <button type="button" className="copy-btn inline-flex items-center justify-center gap-2 px-4 py-3" onClick={shareLink} disabled={!referralLink}>
+            <Share2 className="size-4" /> Share
           </button>
         </div>
       </section>
