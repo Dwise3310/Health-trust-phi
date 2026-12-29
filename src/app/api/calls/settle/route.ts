@@ -30,7 +30,22 @@ export async function GET(request: Request) {
         method: "DELETE", headers: { Authorization: `Bearer ${dailyKey}` }, cache: "no-store",
       }).catch(() => undefined);
     }
-    return NextResponse.json(result);
+    // Dispatch due browser pushes from the same trusted one-minute server
+    // heartbeat used for call settlement. This keeps delivery independent of
+    // an open browser tab and avoids relying on a Vercel Hobby cron schedule.
+    let pushDispatch: unknown = { skipped: true };
+    try {
+      const pushResponse = await fetch(`https://qsjzwyxcrwjfiesnoqgw.supabase.co/functions/v1/dispatch-browser-push`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-cron-secret": secret },
+        body: "{}",
+        cache: "no-store",
+      });
+      pushDispatch = { ok: pushResponse.ok, status: pushResponse.status };
+    } catch {
+      pushDispatch = { ok: false, error: "Push dispatcher could not be reached." };
+    }
+    return NextResponse.json({ ...result, push_dispatch: pushDispatch });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Settlement failed." }, { status: 500 });
   }
