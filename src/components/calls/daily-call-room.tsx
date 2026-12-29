@@ -203,13 +203,17 @@ export function DailyCallRoom() {
           <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{connected ? "In consultation" : joining ? "Connecting…" : status.is_staff ? "Joining the consultation" : "Your clinician is waiting"}</h1>
           <p className="mt-2 inline-flex items-center gap-2 text-sm text-white/65"><Users size={15} />{connected ? (remoteCount > 0 ? "Connected with " + remoteCount + " other participant(s)" : "You are connected") : "Private audio room"}</p>
           {connected ? <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-            <div className="rounded-2xl border border-white/10 bg-white/[0.06] px-4 py-3 text-left">
-              <p className="text-[11px] uppercase tracking-wider text-white/50">{remaining === null ? "Connected time" : "Time remaining"}</p>
-              <p className="mt-1 font-mono text-xl tabular-nums">{clock(remaining === null ? elapsed : remaining)}</p>
-            </div>
-            {!status.is_staff ? <div className="rounded-2xl border border-white/10 bg-white/[0.06] px-4 py-3 text-left">
-              <p className="text-[11px] uppercase tracking-wider text-white/50">{status.unlimited ? "Spent so far" : "Selected balance"}</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums">{status.unlimited ? spend : balance}</p>
+            {!status.is_staff && status.unlimited ? <div className="min-w-44 rounded-2xl border border-emerald-200/20 bg-emerald-200/10 px-5 py-4 text-left">
+              <p className="text-[11px] uppercase tracking-wider text-emerald-100/65">Call spend · live</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums">{spend}</p>
+            </div> : null}
+            {remaining !== null ? <div className="min-w-44 rounded-2xl border border-white/10 bg-white/[0.06] px-5 py-4 text-left">
+              <p className="text-[11px] uppercase tracking-wider text-white/50">Time remaining</p>
+              <p className="mt-1 font-mono text-2xl tabular-nums">{clock(remaining)}</p>
+            </div> : null}
+            {!status.is_staff && !status.unlimited ? <div className="rounded-2xl border border-white/10 bg-white/[0.06] px-4 py-3 text-left">
+              <p className="text-[11px] uppercase tracking-wider text-white/50">Selected balance</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">{balance}</p>
             </div> : null}
           </div> : null}
           {joinError ? <div className="mt-6 max-w-md rounded-2xl border border-red-300/20 bg-red-400/10 px-4 py-3 text-sm text-red-100">{joinError}</div> : null}
