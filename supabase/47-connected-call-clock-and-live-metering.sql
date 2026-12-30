@@ -191,4 +191,4 @@ grant execute on function public.sh_call_member_status(uuid) to authenticated;
 revoke all on function public.sh_call_cron_process(text,jsonb) from public;
 grant execute on function public.sh_call_cron_process(text,jsonb) to anon,authenticated;
 
-grant execute on function public.sh_call_cron_end_with_reason(uuid,text) to anon,authenticated;
+revoke all on function public.sh_call_cron_end_with_reason(uuid,text) from public,anon,authenticated;
