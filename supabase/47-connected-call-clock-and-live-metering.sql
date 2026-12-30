@@ -49,52 +49,6 @@ begin
  return result;
 end $$;
 
-create or replace function public.sh_call_member_status(p_call_id uuid)
-returns json language plpgsql security definer
-set search_path=pg_catalog,public,extensions,pg_temp
-as $$
-declare c public.audio_calls%rowtype; a public.appointments%rowtype; p public.audio_call_participants%rowtype;
-        staff boolean; balance numeric; quota numeric; other_name text;
-begin
- if auth.uid() is null then raise exception 'Not signed in'; end if;
- select * into strict c from public.audio_calls where id=p_call_id;
- select * into strict a from public.appointments where id=c.appointment_id;
- staff:=public.sh_admin_can('visits.manage');
- select * into p from public.audio_call_participants where call_id=c.id and user_id=auth.uid();
- if a.user_id<>auth.uid() and not staff and not exists(
-   select 1 from public.audio_call_invites where call_id=c.id and invitee_id=auth.uid()
-    and status='accepted' and admin_approved
- ) then raise exception 'Not authorized to view this call'; end if;
- -- A foreground status poll is a precise deadline guard; the cron is the
- -- background fallback when every participant has closed the browser.
- if c.status in ('ready','active') and c.call_deadline_at is not null and now()>=c.call_deadline_at then
-   perform public.sh_call_cron_end(c.id);
-   select * into c from public.audio_calls where id=p_call_id;
-   select * into p from public.audio_call_participants where call_id=c.id and user_id=auth.uid();
- end if;
- select health_balance into balance from public.wallets where user_id=auth.uid();
- select quota_remaining into quota from public.subscriptions
- where user_id=auth.uid() and active and expires_at>now() order by expires_at desc limit 1;
- select coalesce(pr.full_name,pr.username,'Participant') into other_name
- from public.audio_call_participants other join public.profiles pr on pr.id=other.user_id
- where other.call_id=c.id and other.user_id<>auth.uid() and other.status='joined'
- order by other.joined_at limit 1;
- return json_build_object(
-   'call_id',c.id,'status',c.status,'duration_min',a.duration_min,
-   'unlimited',coalesce(a.audio_unlimited,false),'started_at',c.started_at,
-   'connected_at',c.connected_at,'call_deadline_at',c.call_deadline_at,
-   'ended_at',c.ended_at,'end_reason',c.end_reason,'is_staff',staff,
-   'counterpart_name',other_name,'participant_status',p.status,
-   'funding_source',p.funding_source,'health_charged',coalesce(p.health_charged,0),
-   'quota_charged',coalesce(p.quota_charged,0),'billable_seconds',coalesce(p.billable_seconds,0),
-   'joined_at',p.joined_at,'last_metered_at',p.last_metered_at,
-   'health_rate_per_minute',coalesce(p.health_rate_per_minute,0),
-   'quota_rate_per_minute',coalesce(p.quota_rate_per_minute,0),
-   'health_balance',coalesce(balance,0),'quota_remaining',coalesce(quota,0),
-   'server_now',now(),'summary_url','/calls/'||c.id::text||'/summary'
- );
-end $$;
-
 create or replace function public.sh_call_cron_end_with_reason(p_call_id uuid,p_reason text)
 returns text language plpgsql security definer
 set search_path=pg_catalog,public,extensions,pg_temp
@@ -125,6 +79,52 @@ begin
  return room;
 end $;
 revoke all on function public.sh_call_cron_end_with_reason(uuid,text) from public,anon,authenticated;
+
+create or replace function public.sh_call_member_status(p_call_id uuid)
+returns json language plpgsql security definer
+set search_path=pg_catalog,public,extensions,pg_temp
+as $$
+declare c public.audio_calls%rowtype; a public.appointments%rowtype; p public.audio_call_participants%rowtype;
+        staff boolean; balance numeric; quota numeric; other_name text;
+begin
+ if auth.uid() is null then raise exception 'Not signed in'; end if;
+ select * into strict c from public.audio_calls where id=p_call_id;
+ select * into strict a from public.appointments where id=c.appointment_id;
+ staff:=public.sh_admin_can('visits.manage');
+ select * into p from public.audio_call_participants where call_id=c.id and user_id=auth.uid();
+ if a.user_id<>auth.uid() and not staff and not exists(
+   select 1 from public.audio_call_invites where call_id=c.id and invitee_id=auth.uid()
+    and status='accepted' and admin_approved
+ ) then raise exception 'Not authorized to view this call'; end if;
+ -- A foreground status poll is a precise deadline guard; the cron is the
+ -- background fallback when every participant has closed the browser.
+ if c.status in ('ready','active') and c.call_deadline_at is not null and now()>=c.call_deadline_at then
+   perform public.sh_call_cron_end_with_reason(c.id,'Booked consultation duration elapsed');
+   select * into c from public.audio_calls where id=p_call_id;
+   select * into p from public.audio_call_participants where call_id=c.id and user_id=auth.uid();
+ end if;
+ select health_balance into balance from public.wallets where user_id=auth.uid();
+ select quota_remaining into quota from public.subscriptions
+ where user_id=auth.uid() and active and expires_at>now() order by expires_at desc limit 1;
+ select coalesce(pr.full_name,pr.username,'Participant') into other_name
+ from public.audio_call_participants other join public.profiles pr on pr.id=other.user_id
+ where other.call_id=c.id and other.user_id<>auth.uid() and other.status='joined'
+ order by other.joined_at limit 1;
+ return json_build_object(
+   'call_id',c.id,'status',c.status,'duration_min',a.duration_min,
+   'unlimited',coalesce(a.audio_unlimited,false),'started_at',c.started_at,
+   'connected_at',c.connected_at,'call_deadline_at',c.call_deadline_at,
+   'ended_at',c.ended_at,'end_reason',c.end_reason,'is_staff',staff,
+   'counterpart_name',other_name,'participant_status',p.status,
+   'funding_source',p.funding_source,'health_charged',coalesce(p.health_charged,0),
+   'quota_charged',coalesce(p.quota_charged,0),'billable_seconds',coalesce(p.billable_seconds,0),
+   'joined_at',p.joined_at,'last_metered_at',p.last_metered_at,
+   'health_rate_per_minute',coalesce(p.health_rate_per_minute,0),
+   'quota_rate_per_minute',coalesce(p.quota_rate_per_minute,0),
+   'health_balance',coalesce(balance,0),'quota_remaining',coalesce(quota,0),
+   'server_now',now(),'summary_url','/calls/'||c.id::text||'/summary'
+ );
+end $$;
 
 create or replace function public.sh_call_cron_process(p_secret text,p_presence jsonb)
 returns json language plpgsql security definer
