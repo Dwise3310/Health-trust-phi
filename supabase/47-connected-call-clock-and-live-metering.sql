@@ -1,0 +1,159 @@
+-- Sure Health · 47 · connected-time clock, per-member deadline and authoritative live status
+-- Apply manually in Supabase SQL Editor after migration 46.
+alter table public.audio_calls
+  add column if not exists connected_at timestamptz,
+  add column if not exists call_deadline_at timestamptz;
+
+create or replace function public.sh_call_confirm_join(p_call_id uuid,p_room_name text,p_session_id text)
+returns json language plpgsql security definer
+set search_path=pg_catalog,public,extensions,pg_temp
+as $$
+declare access json; p public.audio_call_participants%rowtype; result json;
+        staff_joined timestamptz; member_joined timestamptz; booked_member uuid;
+        duration integer; unlimited boolean;
+begin
+ if auth.uid() is null then raise exception 'Not signed in'; end if;
+ select * into p from public.audio_call_participants where call_id=p_call_id and user_id=auth.uid();
+ if not found then raise exception 'Call participant was not authorized'; end if;
+ if p.status='joined' and p.daily_session_id=p_session_id then
+   return json_build_object('duplicate',true,'processed',true);
+ end if;
+ if p.status='joined' and p.daily_session_id is distinct from p_session_id then
+   raise exception 'Already connected from another session';
+ end if;
+ access:=public.sh_call_join_authorize_v2(p_call_id,p.funding_source);
+ if access->>'room_name' is distinct from p_room_name then raise exception 'Call room does not match this booking'; end if;
+ result:=public.sh_call_apply_daily_event('participant.joined:'||p_session_id,'participant.joined',
+   p_room_name,auth.uid(),p_session_id,null);
+ select a.user_id,a.duration_min,coalesce(a.audio_unlimited,false)
+ into booked_member,duration,unlimited
+ from public.audio_calls c join public.appointments a on a.id=c.appointment_id where c.id=p_call_id;
+ if p.participant_role='staff' then
+   update public.audio_calls set status='active' where id=p_call_id and status='ready';
+   perform public.sh_emit_notification(booked_member,'audio_call.ready',p_call_id::text,
+     'Your audio consultation is ready','Your clinician has entered the private audio room. Open Sure Health to join now.');
+ end if;
+ select joined_at into staff_joined from public.audio_call_participants
+ where call_id=p_call_id and participant_role='staff' and status='joined'
+ order by joined_at limit 1;
+ select joined_at into member_joined from public.audio_call_participants
+ where call_id=p_call_id and user_id=booked_member and participant_role='member' and status='joined';
+ if staff_joined is not null and member_joined is not null then
+   update public.audio_calls set
+     status='active',
+     connected_at=coalesce(connected_at,greatest(staff_joined,member_joined)),
+     started_at=coalesce(started_at,greatest(staff_joined,member_joined)),
+     call_deadline_at=case when unlimited then null else coalesce(call_deadline_at,member_joined+make_interval(mins=>greatest(duration,1))) end
+   where id=p_call_id and status in ('ready','active');
+ end if;
+ return result;
+end $$;
+
+create or replace function public.sh_call_member_status(p_call_id uuid)
+returns json language plpgsql security definer
+set search_path=pg_catalog,public,extensions,pg_temp
+as $$
+declare c public.audio_calls%rowtype; a public.appointments%rowtype; p public.audio_call_participants%rowtype;
+        staff boolean; balance numeric; quota numeric; other_name text;
+begin
+ if auth.uid() is null then raise exception 'Not signed in'; end if;
+ select * into strict c from public.audio_calls where id=p_call_id;
+ select * into strict a from public.appointments where id=c.appointment_id;
+ staff:=public.sh_admin_can('visits.manage');
+ select * into p from public.audio_call_participants where call_id=c.id and user_id=auth.uid();
+ if a.user_id<>auth.uid() and not staff and not exists(
+   select 1 from public.audio_call_invites where call_id=c.id and invitee_id=auth.uid()
+    and status='accepted' and admin_approved
+ ) then raise exception 'Not authorized to view this call'; end if;
+ -- A foreground status poll is a precise deadline guard; the cron is the
+ -- background fallback when every participant has closed the browser.
+ if c.status in ('ready','active') and c.call_deadline_at is not null and now()>=c.call_deadline_at then
+   perform public.sh_call_cron_end(c.id);
+   select * into c from public.audio_calls where id=p_call_id;
+   select * into p from public.audio_call_participants where call_id=c.id and user_id=auth.uid();
+ end if;
+ select health_balance into balance from public.wallets where user_id=auth.uid();
+ select quota_remaining into quota from public.subscriptions
+ where user_id=auth.uid() and active and expires_at>now() order by expires_at desc limit 1;
+ select coalesce(pr.full_name,pr.username,'Participant') into other_name
+ from public.audio_call_participants other join public.profiles pr on pr.id=other.user_id
+ where other.call_id=c.id and other.user_id<>auth.uid() and other.status='joined'
+ order by other.joined_at limit 1;
+ return json_build_object(
+   'call_id',c.id,'status',c.status,'duration_min',a.duration_min,
+   'unlimited',coalesce(a.audio_unlimited,false),'started_at',c.started_at,
+   'connected_at',c.connected_at,'call_deadline_at',c.call_deadline_at,
+   'ended_at',c.ended_at,'end_reason',c.end_reason,'is_staff',staff,
+   'counterpart_name',other_name,'participant_status',p.status,
+   'funding_source',p.funding_source,'health_charged',coalesce(p.health_charged,0),
+   'quota_charged',coalesce(p.quota_charged,0),'billable_seconds',coalesce(p.billable_seconds,0),
+   'joined_at',p.joined_at,'last_metered_at',p.last_metered_at,
+   'health_rate_per_minute',coalesce(p.health_rate_per_minute,0),
+   'quota_rate_per_minute',coalesce(p.quota_rate_per_minute,0),
+   'health_balance',coalesce(balance,0),'quota_remaining',coalesce(quota,0),
+   'server_now',now(),'summary_url','/calls/'||c.id::text||'/summary'
+ );
+end $$;
+
+create or replace function public.sh_call_cron_process(p_secret text,p_presence jsonb)
+returns json language plpgsql security definer
+set search_path=pg_catalog,public,extensions,pg_temp
+as $$
+declare c public.audio_calls%rowtype; p public.audio_call_participants%rowtype;
+ person jsonb; room_presence jsonb; live_id text; live_user uuid; result json; room_to_delete text;
+ ejections jsonb:='[]'::jsonb; deletions jsonb:='[]'::jsonb;
+ max_minutes integer; billing_seconds integer; settled integer:=0; disconnected integer:=0;
+begin
+ if not exists(select 1 from public.call_system_secrets where id=1
+   and cron_secret_hash=extensions.digest(convert_to(coalesce(p_secret,''),'UTF8'),'sha256')) then raise exception 'Unauthorized cron request'; end if;
+ select max_call_minutes,billing_interval_seconds into max_minutes,billing_seconds
+ from public.call_system_settings where id=1;
+ for c in select * from public.audio_calls where status in ('ready','active') and daily_room_name is not null
+ loop
+   if (c.call_deadline_at is not null and now()>=c.call_deadline_at)
+      or (c.connected_at is not null and now()>=c.connected_at+make_interval(mins=>max_minutes)) then
+     room_to_delete:=public.sh_call_cron_end(c.id);
+     if room_to_delete is not null then deletions:=deletions||jsonb_build_array(room_to_delete); end if;
+     continue;
+   end if;
+   room_presence:=coalesce(p_presence->c.daily_room_name,'[]'::jsonb);
+   for person in select value from jsonb_array_elements(room_presence)
+   loop
+     live_id:=person->>'id'; live_user:=null;
+     if live_id is not null and (person->>'userId') ~* '^[0-9a-f-]{36}$' then
+       live_user:=(person->>'userId')::uuid;
+       perform public.sh_call_apply_daily_event('participant.joined:'||live_id,'participant.joined',
+         c.daily_room_name,live_user,live_id,null);
+     end if;
+   end loop;
+   for p in select * from public.audio_call_participants where call_id=c.id and status='joined'
+   loop
+     person:=null;
+     select value into person from jsonb_array_elements(room_presence)
+     where value->>'id'=p.daily_session_id and value->>'userId'=p.user_id::text limit 1;
+     if person is null then
+       if p.daily_session_id is not null then
+         perform public.sh_call_apply_daily_event('participant.left:'||p.daily_session_id,'participant.left',
+           c.daily_room_name,p.user_id,p.daily_session_id,null);
+       end if;
+     elsif p.participant_role='member' and
+       (p.last_metered_at is null or now()>=p.last_metered_at+make_interval(secs=>billing_seconds)) then
+       result:=public.sh_call_settle_participant(p.id,null);
+       settled:=settled+1;
+       if coalesce((result->>'disconnect')::boolean,false) then
+         ejections:=ejections||jsonb_build_array(jsonb_build_object('room_name',c.daily_room_name,'session_id',p.daily_session_id));
+         disconnected:=disconnected+1;
+       end if;
+     end if;
+   end loop;
+ end loop;
+ return json_build_object('success',true,'settled',settled,'disconnected',disconnected,
+   'eject',ejections,'delete_rooms',deletions);
+end $$;
+
+revoke all on function public.sh_call_confirm_join(uuid,text,text) from public,anon;
+grant execute on function public.sh_call_confirm_join(uuid,text,text) to authenticated;
+revoke all on function public.sh_call_member_status(uuid) from public,anon;
+grant execute on function public.sh_call_member_status(uuid) to authenticated;
+revoke all on function public.sh_call_cron_process(text,jsonb) from public;
+grant execute on function public.sh_call_cron_process(text,jsonb) to anon,authenticated;
