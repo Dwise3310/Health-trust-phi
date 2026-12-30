@@ -95,6 +95,37 @@ begin
  );
 end $$;
 
+create or replace function public.sh_call_cron_end_with_reason(p_call_id uuid,p_reason text)
+returns text language plpgsql security definer
+set search_path=pg_catalog,public,extensions,pg_temp
+as $
+declare room text; r record; member record;
+begin
+ select daily_room_name into room from public.audio_calls
+ where id=p_call_id and status in ('ready','active') for update;
+ if not found then return null; end if;
+ for r in select id from public.audio_call_participants
+   where call_id=p_call_id and status='joined' and participant_role='member'
+ loop perform public.sh_call_settle_participant(r.id,null); end loop;
+ update public.audio_calls set status='ended',ended_at=now(),
+   end_reason=left(coalesce(p_reason,'Audio consultation ended'),160)
+ where id=p_call_id and status in ('ready','active');
+ update public.audio_call_participants set status='left',left_at=coalesce(left_at,now())
+ where call_id=p_call_id and status in ('joined','invited');
+ for member in select user_id,funding_source,health_charged,quota_charged,billable_seconds
+   from public.audio_call_participants where call_id=p_call_id and participant_role='member'
+ loop
+   perform public.sh_emit_notification(member.user_id,'audio_call.ended',p_call_id::text,
+     'Audio consultation ended',
+     'Your consultation ended. Reason: '||left(coalesce(p_reason,'Call ended'),120)||
+     '. Duration: '||round(coalesce(member.billable_seconds,0))::text||
+     ' seconds. Health spent: '||to_char(coalesce(member.health_charged,0),'FM999999990.00')||
+     '. Care Quota spent: '||to_char(coalesce(member.quota_charged,0),'FM999999990.000')||'.');
+ end loop;
+ return room;
+end $;
+revoke all on function public.sh_call_cron_end_with_reason(uuid,text) from public,anon,authenticated;
+
 create or replace function public.sh_call_cron_process(p_secret text,p_presence jsonb)
 returns json language plpgsql security definer
 set search_path=pg_catalog,public,extensions,pg_temp
@@ -112,7 +143,7 @@ begin
  loop
    if (c.call_deadline_at is not null and now()>=c.call_deadline_at)
       or (c.connected_at is not null and now()>=c.connected_at+make_interval(mins=>max_minutes)) then
-     room_to_delete:=public.sh_call_cron_end(c.id);
+     room_to_delete:=public.sh_call_cron_end_with_reason(c.id,case when c.call_deadline_at is not null and now()>=c.call_deadline_at then 'Booked consultation duration elapsed' else 'Maximum call safety duration reached' end);
      if room_to_delete is not null then deletions:=deletions||jsonb_build_array(room_to_delete); end if;
      continue;
    end if;
@@ -141,8 +172,10 @@ begin
        result:=public.sh_call_settle_participant(p.id,null);
        settled:=settled+1;
        if coalesce((result->>'disconnect')::boolean,false) then
-         ejections:=ejections||jsonb_build_array(jsonb_build_object('room_name',c.daily_room_name,'session_id',p.daily_session_id));
          disconnected:=disconnected+1;
+         room_to_delete:=public.sh_call_cron_end_with_reason(c.id,'Member funding balance exhausted');
+         if room_to_delete is not null then deletions:=deletions||jsonb_build_array(room_to_delete); end if;
+         exit;
        end if;
      end if;
    end loop;
@@ -157,3 +190,5 @@ revoke all on function public.sh_call_member_status(uuid) from public,anon;
 grant execute on function public.sh_call_member_status(uuid) to authenticated;
 revoke all on function public.sh_call_cron_process(text,jsonb) from public;
 grant execute on function public.sh_call_cron_process(text,jsonb) to anon,authenticated;
+
+grant execute on function public.sh_call_cron_end_with_reason(uuid,text) to anon,authenticated;
