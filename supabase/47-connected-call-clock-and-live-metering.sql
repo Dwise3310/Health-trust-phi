@@ -4,6 +4,25 @@ alter table public.audio_calls
   add column if not exists connected_at timestamptz,
   add column if not exists call_deadline_at timestamptz;
 
+create or replace function public.sh_call_set_daily_room(p_call_id uuid,p_room_name text,p_room_url text)
+returns json language plpgsql security definer
+set search_path=pg_catalog,public,extensions,pg_temp
+as $
+declare c public.audio_calls%rowtype;
+begin
+ perform public.sh_admin_require('visits.manage');
+ update public.audio_calls set daily_room_name=p_room_name,daily_room_url=p_room_url,
+   status='ready',started_at=null,connected_at=null,call_deadline_at=null
+ where id=p_call_id and status in ('scheduled','ready') returning * into c;
+ if not found then raise exception 'Call cannot be started'; end if;
+ insert into public.audio_call_participants(call_id,user_id,participant_role,status)
+ values(c.id,c.created_by,'staff','invited') on conflict(call_id,user_id) do nothing;
+ perform public.sh_admin_audit('audio_call_ready','Daily room created for appointment '||c.appointment_id);
+ return json_build_object('call_id',c.id,'room_name',c.daily_room_name,'room_url',c.daily_room_url,'status',c.status);
+end $;
+revoke all on function public.sh_call_set_daily_room(uuid,text,text) from public,anon;
+grant execute on function public.sh_call_set_daily_room(uuid,text,text) to authenticated;
+
 create or replace function public.sh_call_confirm_join(p_call_id uuid,p_room_name text,p_session_id text)
 returns json language plpgsql security definer
 set search_path=pg_catalog,public,extensions,pg_temp
@@ -42,7 +61,7 @@ begin
    update public.audio_calls set
      status='active',
      connected_at=coalesce(connected_at,greatest(staff_joined,member_joined)),
-     started_at=coalesce(started_at,greatest(staff_joined,member_joined)),
+     started_at=coalesce(connected_at,greatest(staff_joined,member_joined)),
      call_deadline_at=case when unlimited then null else coalesce(call_deadline_at,member_joined+make_interval(mins=>greatest(duration,1))) end
    where id=p_call_id and status in ('ready','active');
  end if;
