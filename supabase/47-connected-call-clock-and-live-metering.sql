@@ -168,7 +168,7 @@ returns json language plpgsql security definer
 set search_path=pg_catalog,public,extensions,pg_temp
 as $$
 declare c public.audio_calls%rowtype; a public.appointments%rowtype; p public.audio_call_participants%rowtype;
-        staff boolean; balance numeric; quota numeric; other_name text; billing_interval integer;
+        staff boolean; balance numeric; quota numeric; other_name text; billing_interval integer; unbilled numeric; meter_elapsed numeric;
 begin
  if auth.uid() is null then raise exception 'Not signed in'; end if;
  select * into strict c from public.audio_calls where id=p_call_id;
@@ -190,6 +190,26 @@ begin
  select health_balance into balance from public.wallets where user_id=auth.uid();
  select quota_remaining into quota from public.subscriptions
  where user_id=auth.uid() and active and expires_at>now() order by expires_at desc limit 1;
+ if p.participant_role='member' and p.status='joined' then
+   meter_elapsed:=greatest(0,extract(epoch from (now()-coalesce(p.last_metered_at,p.joined_at))));
+   if p.funding_source='care_quota' then
+     unbilled:=greatest(0,round(p.quota_rate_per_minute*(p.billable_seconds+meter_elapsed)/60,3)-p.quota_charged);
+     if coalesce(quota,0)+0.0001<unbilled then
+       perform public.sh_call_settle_participant(p.id,null);
+       perform public.sh_call_cron_end_with_reason(c.id,'Member Care Quota exhausted');
+       select * into c from public.audio_calls where id=p_call_id;
+       select * into p from public.audio_call_participants where call_id=c.id and user_id=auth.uid();
+     end if;
+   else
+     unbilled:=greatest(0,round(p.health_rate_per_minute*(p.billable_seconds+meter_elapsed)/60,2)-p.health_charged);
+     if coalesce(balance,0)+0.001<unbilled then
+       perform public.sh_call_settle_participant(p.id,null);
+       perform public.sh_call_cron_end_with_reason(c.id,'Member Health balance exhausted');
+       select * into c from public.audio_calls where id=p_call_id;
+       select * into p from public.audio_call_participants where call_id=c.id and user_id=auth.uid();
+     end if;
+   end if;
+ end if;
  select coalesce(pr.full_name,pr.username,'Participant') into other_name
  from public.audio_call_participants other join public.profiles pr on pr.id=other.user_id
  where other.call_id=c.id and other.user_id<>auth.uid() and other.status='joined'
