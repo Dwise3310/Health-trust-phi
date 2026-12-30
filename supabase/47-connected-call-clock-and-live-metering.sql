@@ -220,7 +220,7 @@ begin
    'connected_at',c.connected_at,'call_deadline_at',c.call_deadline_at,
    'ended_at',c.ended_at,'end_reason',c.end_reason,'is_staff',staff,
    'counterpart_name',other_name,'participant_status',p.status,
-   'funding_source',p.funding_source,'health_charged',coalesce(p.health_charged,0),
+   'funding_source',p.funding_source,'preferred_funding_source',p.funding_source,'health_charged',coalesce(p.health_charged,0),
    'quota_charged',coalesce(p.quota_charged,0),'billable_seconds',coalesce(p.billable_seconds,0),
    'joined_at',p.joined_at,'last_metered_at',p.last_metered_at,'billing_interval_seconds',coalesce(billing_interval,60),
    'health_rate_per_minute',coalesce(p.health_rate_per_minute,0),
