@@ -107,7 +107,7 @@ returns json language plpgsql security definer
 set search_path=pg_catalog,public,extensions,pg_temp
 as $$
 declare c public.audio_calls%rowtype; a public.appointments%rowtype; p public.audio_call_participants%rowtype;
-        staff boolean; balance numeric; quota numeric; other_name text;
+        staff boolean; balance numeric; quota numeric; other_name text; billing_interval integer;
 begin
  if auth.uid() is null then raise exception 'Not signed in'; end if;
  select * into strict c from public.audio_calls where id=p_call_id;
@@ -125,6 +125,7 @@ begin
    select * into c from public.audio_calls where id=p_call_id;
    select * into p from public.audio_call_participants where call_id=c.id and user_id=auth.uid();
  end if;
+ select billing_interval_seconds into billing_interval from public.call_system_settings where id=1;
  select health_balance into balance from public.wallets where user_id=auth.uid();
  select quota_remaining into quota from public.subscriptions
  where user_id=auth.uid() and active and expires_at>now() order by expires_at desc limit 1;
@@ -140,7 +141,7 @@ begin
    'counterpart_name',other_name,'participant_status',p.status,
    'funding_source',p.funding_source,'health_charged',coalesce(p.health_charged,0),
    'quota_charged',coalesce(p.quota_charged,0),'billable_seconds',coalesce(p.billable_seconds,0),
-   'joined_at',p.joined_at,'last_metered_at',p.last_metered_at,
+   'joined_at',p.joined_at,'last_metered_at',p.last_metered_at,'billing_interval_seconds',coalesce(billing_interval,60),
    'health_rate_per_minute',coalesce(p.health_rate_per_minute,0),
    'quota_rate_per_minute',coalesce(p.quota_rate_per_minute,0),
    'health_balance',coalesce(balance,0),'quota_remaining',coalesce(quota,0),
