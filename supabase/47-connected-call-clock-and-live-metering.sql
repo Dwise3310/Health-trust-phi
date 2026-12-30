@@ -7,6 +7,67 @@ alter table public.audio_calls
   add column if not exists connected_at timestamptz,
   add column if not exists call_deadline_at timestamptz;
 
+create or replace function public.sh_call_settle_participant(p_participant_id uuid,p_elapsed_seconds numeric default null)
+returns json language plpgsql security definer
+set search_path=pg_catalog,public,extensions,pg_temp
+as $
+declare p public.audio_call_participants%rowtype; bal numeric; new_bal numeric;
+ quota numeric; sub_id bigint; elapsed numeric; charge_seconds numeric;
+ affordable numeric; rate numeric; due numeric; warning numeric; source text;
+begin
+ select * into p from public.audio_call_participants where id=p_participant_id for update;
+ if not found or p.status<>'joined' or p.participant_role<>'member' then return json_build_object('ignored',true); end if;
+ elapsed:=greatest(0,least(coalesce(p_elapsed_seconds,extract(epoch from (now()-coalesce(p.last_metered_at,p.joined_at)))),86400));
+ if elapsed<=0 then return json_build_object('settled_seconds',0); end if;
+ source:=coalesce(p.funding_source,'health');
+ if source='health' then
+   select health_balance into bal from public.wallets where user_id=p.user_id for update;
+   rate:=p.health_rate_per_minute;
+   affordable:=case when rate>0 then greatest(0,coalesce(bal,0)+p.health_charged)*60/rate-p.billable_seconds else elapsed end;
+ else
+   select id,quota_remaining into sub_id,quota from public.subscriptions
+   where user_id=p.user_id and active and expires_at>now() order by expires_at desc limit 1 for update;
+   rate:=p.quota_rate_per_minute;
+   affordable:=case when sub_id is null then 0 when rate>0 then greatest(0,coalesce(quota,0)+p.quota_charged)*60/rate-p.billable_seconds else elapsed end;
+ end if;
+ charge_seconds:=greatest(0,least(elapsed,affordable));
+ if source='health' then
+   due:=greatest(0,round(rate*(p.billable_seconds+charge_seconds)/60,2)-p.health_charged);
+   update public.wallets set health_balance=health_balance-due
+   where user_id=p.user_id and health_balance>=due returning health_balance into new_bal;
+   if not found then due:=0;charge_seconds:=0;new_bal:=bal; end if;
+   if due>0 then
+     insert into public.wallet_tx(user_id,amount,kind,note)
+     values(p.user_id,-due,'audio_call','Audio consultation · connected-time billing');
+   end if;
+ else
+   due:=greatest(0,round(rate*(p.billable_seconds+charge_seconds)/60,3)-p.quota_charged);
+   update public.subscriptions set quota_remaining=quota_remaining-due
+   where id=sub_id and quota_remaining>=due;
+   if not found then due:=0;charge_seconds:=0; end if;
+   new_bal:=coalesce(quota,0)-due;
+ end if;
+ select low_balance_warning_health into warning from public.call_system_settings where id=1;
+ update public.audio_call_participants set
+   billable_seconds=billable_seconds+charge_seconds,
+   health_charged=health_charged+case when source='health' then due else 0 end,
+   quota_charged=quota_charged+case when source='care_quota' then due else 0 end,
+   last_metered_at=now(),
+   status=case when charge_seconds+0.001<elapsed then 'removed' else status end,
+   left_at=case when charge_seconds+0.001<elapsed then now() else left_at end,
+   low_balance_notified_at=case when source='health' and coalesce(new_bal,0)<=coalesce(warning,0) and low_balance_notified_at is null then now() else low_balance_notified_at end
+ where id=p.id;
+ if source='health' and coalesce(new_bal,0)<=coalesce(warning,0) and p.low_balance_notified_at is null then
+   perform public.sh_emit_notification(p.user_id,'audio_call.low_balance',p.call_id::text,
+     'Low Health balance during call','Your Health balance is low. You may be disconnected if it runs out during this call.');
+ end if;
+ return json_build_object('settled_seconds',charge_seconds,'funding_source',source,
+   'health',case when source='health' then due else 0 end,
+   'quota',case when source='care_quota' then due else 0 end,
+   'remaining',new_bal,'disconnect',charge_seconds+0.001<elapsed);
+end $;
+revoke all on function public.sh_call_settle_participant(uuid,numeric) from public,anon,authenticated;
+
 create or replace function public.sh_call_set_daily_room(p_call_id uuid,p_room_name text,p_room_url text)
 returns json language plpgsql security definer
 set search_path=pg_catalog,public,extensions,pg_temp
