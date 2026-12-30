@@ -1,5 +1,8 @@
 -- Sure Health · 47 · connected-time clock, per-member deadline and authoritative live status
 -- Apply manually in Supabase SQL Editor after migration 46.
+-- Rotate the cron credential so Supabase and Vercel use the same secret.
+update public.call_system_secrets set cron_secret_hash=decode('ba4e9720d33e8bd27424c860b949cc70bac6ecb5a0c15ecabf5a192cd3b255c5','hex'),cron_secret=null,updated_at=now() where id=1;
+update public.push_server_config set cron_secret_hash='ba4e9720d33e8bd27424c860b949cc70bac6ecb5a0c15ecabf5a192cd3b255c5',updated_at=now() where id=1;
 alter table public.audio_calls
   add column if not exists connected_at timestamptz,
   add column if not exists call_deadline_at timestamptz;
