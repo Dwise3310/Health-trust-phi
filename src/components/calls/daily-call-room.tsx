@@ -18,7 +18,7 @@ type DailyCall = {
 type DailyFactory = { createCallObject(options?: Record<string, unknown>): DailyCall };
 type CallStatus = {
   status: string; is_staff: boolean; participant_status: string; funding_source: string; counterpart_name?: string | null;
-  duration_min: number; unlimited: boolean; started_at: string | null; connected_at: string | null; call_deadline_at: string | null; ended_at: string | null; joined_at: string | null; last_metered_at: string | null; health_rate_per_minute: number; quota_rate_per_minute: number; server_now: string;
+  duration_min: number; unlimited: boolean; started_at: string | null; connected_at: string | null; call_deadline_at: string | null; ended_at: string | null; joined_at: string | null; last_metered_at: string | null; health_rate_per_minute: number; quota_rate_per_minute: number; billing_interval_seconds: number; server_now: string;
   health_charged: number; quota_charged: number; billable_seconds: number;
   health_balance: number; quota_remaining: number; preferred_funding_source?: "health" | "care_quota";
 };
@@ -251,7 +251,7 @@ export function DailyCallRoom() {
   }
 
   const remaining = status && !status.unlimited && status.call_deadline_at ? Math.max(0, Math.ceil((new Date(status.call_deadline_at).getTime() - tickNow) / 1000)) : null;
-  const meterSeconds = status?.last_metered_at ? Math.max(0, Math.min(60, (tickNow - new Date(status.last_metered_at).getTime()) / 1000)) : 0;
+  const meterSeconds = status?.last_metered_at ? Math.max(0, Math.min(status?.billing_interval_seconds || 60, (tickNow - new Date(status.last_metered_at).getTime()) / 1000)) : 0;
   const projectedHealth = (status?.health_charged || 0) + (status?.funding_source === "health" ? (status?.health_rate_per_minute || 0) * meterSeconds / 60 : 0);
   const projectedQuota = (status?.quota_charged || 0) + (status?.funding_source === "care_quota" ? (status?.quota_rate_per_minute || 0) * meterSeconds / 60 : 0);
   const spend = status?.funding_source === "care_quota" ? quota(projectedQuota) + " quota points" : money(projectedHealth) + " Health";
