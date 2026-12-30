@@ -142,6 +142,21 @@ export function CallSettingsPane() {
   }
 
   const [webhookBusy, setWebhookBusy] = useState(false);
+  const [monitorBusy, setMonitorBusy] = useState(false);
+
+  async function activateBackgroundMonitor() {
+    setMonitorBusy(true);
+    try {
+      const response = await fetch("/api/calls/monitor/register", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not activate background monitoring.");
+      toast("Background billing and browser push monitor activated.");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not activate background monitoring.");
+    } finally {
+      setMonitorBusy(false);
+    }
+  }
 
   async function connectDailyWebhook() {
     setWebhookBusy(true);
@@ -236,8 +251,16 @@ export function CallSettingsPane() {
         </div>
       </form>
       <section className="grid gap-3 border-t border-border pt-6">
-        <div><h2 className="text-lg font-semibold">Daily event connection</h2>
-          <p className="mt-1 max-w-2xl text-sm text-muted">Connect signed participant events so joins and leaves are settled immediately. A private server monitor also checks active rooms every minute.</p>
+        <div><h2 className="text-lg font-semibold">Background billing and push delivery</h2>
+          <p className="mt-1 max-w-2xl text-sm text-muted">Activate the private Supabase scheduler for connected-time settlement, balance exhaustion checks, booked-duration expiry and queued browser push notifications. This does not require upgrading Daily.</p>
+        </div>
+        <button type="button" onClick={() => void activateBackgroundMonitor()} disabled={monitorBusy} className="w-fit min-h-11 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-fg disabled:opacity-50">
+          {monitorBusy ? "Activating monitor…" : "Activate background monitor"}
+        </button>
+      </section>
+      <section className="grid gap-3 border-t border-border pt-6">
+        <div><h2 className="text-lg font-semibold">Optional Daily event connection</h2>
+          <p className="mt-1 max-w-2xl text-sm text-muted">Connect Daily participant webhooks for faster join/leave events. The background monitor above works independently and does not require Daily billing.</p>
         </div>
         <button type="button" onClick={() => void connectDailyWebhook()} disabled={webhookBusy} className="w-fit min-h-11 rounded-lg border border-border px-4 py-2.5 text-sm font-semibold disabled:opacity-50">
           {webhookBusy ? "Connecting Daily…" : "Connect Daily webhooks"}
